@@ -1,0 +1,11 @@
+# Changelog
+
+All notable changes to this package are listed here. This project uses semantic versioning.
+
+## 0.1.0 (unreleased)
+
+Initial release.
+
+- `Rag` and `AsyncRag`: search tables and Drive files with one result shape.
+- Row queries, reads and writes with plain Python values.
+- Drive `ls`, `find`, `stat`, `grep`, `read`, `search` and download links.

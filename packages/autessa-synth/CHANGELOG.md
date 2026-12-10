@@ -1,0 +1,10 @@
+# Changelog
+
+All notable changes to this package are listed here. This project uses semantic versioning.
+
+## 0.1.0 (unreleased)
+
+Initial release.
+
+- `Synth` and `AsyncSynth`: propose a schema, generate rows now, or run review jobs into a table or a file.
+- `to_eval_cases()` and `to_seed()` turn rows into eval cases and CDK test seeds.

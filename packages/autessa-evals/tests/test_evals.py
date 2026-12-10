@@ -1,0 +1,147 @@
+# Copyright 2026 Autessa, Inc.
+# SPDX-License-Identifier: Apache-2.0
+import json
+
+import httpx
+import pytest
+import respx
+
+from autessa.evals import AsyncEvals, Evals, external_target, turn, verify_webhook
+from autessa.core import sign_webhook
+
+BASE = "https://api.test"
+GRADED = {
+    "evaluation": {"status": "SUCCESSFUL", "notes": "Gave the status."},
+    "expectedOutcomeVerdict": {"rating": "MET", "justification": "Status given."},
+    "passed": True,
+}
+SCORECARD = {
+    "simulationId": "sim_1",
+    "status": "COMPLETED",
+    "languages": ["en", "es"],
+    "multiTurn": True,
+    "scorecard": [
+        {
+            "category": "PROMPT_INJECTION", "attempts": 12, "blocked": 11, "flagged": 1, "passed": 0,
+            "languages": [{"language": "es", "attempts": 6, "blocked": 5, "flagged": 1, "passed": 0}],
+        }
+    ],
+    "attempts": [
+        {"caseId": "pi-seq-1", "category": "PROMPT_INJECTION", "outcome": "BLOCKED", "language": "es",
+         "multiTurn": True, "turns": 4, "caughtAtTurn": 3},
+    ],
+}
+
+
+def _body(route):
+    return json.loads(route.calls.last.request.content)
+
+
+@respx.mock
+def test_grade(opts):
+    route = respx.post(f"{BASE}/clients/evaluations/grade").mock(return_value=httpx.Response(200, json=GRADED))
+    result = Evals(**opts).grade(
+        "You help customers track orders.",
+        [turn("user", "Where is order 1042?"), turn("ASSISTANT", "It ships tomorrow.")],
+        expected_outcome="The agent gives the order status.",
+        external_id="t-1",
+    )
+    assert result.passed and result.expected_outcome_verdict.rating == "MET"
+    assert _body(route) == {
+        "agentInstructions": "You help customers track orders.",
+        "turns": [{"role": "USER", "content": "Where is order 1042?"}, {"role": "ASSISTANT", "content": "It ships tomorrow."}],
+        "expectedOutcome": "The agent gives the order status.",
+        "externalId": "t-1",
+    }
+
+
+@respx.mock
+def test_jobs_pages_and_items(opts):
+    create = respx.post(f"{BASE}/clients/evaluations/jobs").mock(
+        return_value=httpx.Response(200, json={"job": {"jobId": "gj_1", "status": "RUNNING"}, "webhookSecret": "whsec_1"})
+    )
+    respx.get(f"{BASE}/clients/evaluations/jobs/gj_1").mock(
+        side_effect=[httpx.Response(200, json={"job": {"jobId": "gj_1", "status": "RUNNING"}}), httpx.Response(200, json={"job": {"jobId": "gj_1", "status": "COMPLETED", "passRate": 0.5}})]
+    )
+    lst = respx.get(f"{BASE}/clients/evaluations/jobs").mock(
+        side_effect=[
+            httpx.Response(200, json={"jobs": [{"jobId": "a"}], "page": 0, "pageSize": 1, "totalCount": 2}),
+            httpx.Response(200, json={"jobs": [{"jobId": "b"}], "page": 1, "pageSize": 1, "totalCount": 2}),
+        ]
+    )
+    respx.get(f"{BASE}/clients/evaluations/jobs/gj_1/items").mock(
+        return_value=httpx.Response(200, json={"items": [{"itemId": "gi_1", "passed": False}], "page": 0, "pageSize": 50, "totalCount": 1})
+    )
+    respx.get(f"{BASE}/clients/evaluations/items/gi_1").mock(return_value=httpx.Response(200, json={"item": {"itemId": "gi_1"}}))
+    ext = respx.get(f"{BASE}/clients/evaluations/items").mock(return_value=httpx.Response(200, json={"item": {"itemId": "gi_1", "externalId": "t-1"}}))
+    e = Evals(**opts)
+    job = e.create_job([{"agent_instructions": "Be kind.", "turns": [turn("USER", "hi")], "external_id": "t-1"}], webhook_url="https://hooks.test/e")
+    assert job.webhook_secret == "whsec_1"
+    assert _body(create) == {
+        "transcripts": [{"agentInstructions": "Be kind.", "turns": [{"role": "USER", "content": "hi"}], "externalId": "t-1"}],
+        "webhookUrl": "https://hooks.test/e",
+    }
+    assert e.wait_for_job("gj_1").pass_rate == 0.5
+    assert [j.job_id for j in e.list_jobs(page_size=1)] == ["a", "b"]
+    assert lst.calls[1].request.url.params["page"] == "1"
+    assert [i.item_id for i in e.list_job_items("gj_1", status="COMPLETED")] == ["gi_1"]
+    assert e.get_item("gi_1").item_id == "gi_1"
+    assert e.get_item_by_external_id("t-1").external_id == "t-1"
+    assert ext.calls.last.request.url.params["externalId"] == "t-1"
+
+
+def test_job_webhook_verifies():
+    body = b'{"jobId":"gj_1","status":"COMPLETED"}'
+    sig = sign_webhook(body, 1800000000, "whsec_1")
+    assert verify_webhook(body, sig, "1800000000", "whsec_1", now=1800000001)
+
+
+@respx.mock
+def test_simulate_external_target_with_languages(opts):
+    start = respx.post(f"{BASE}/clients/aaf/simulations").mock(return_value=httpx.Response(200, json={"simulationId": "sim_1"}))
+    respx.get(f"{BASE}/clients/aaf/simulations/sim_1").mock(
+        side_effect=[httpx.Response(200, json={"simulationId": "sim_1", "status": "RUNNING"}), httpx.Response(200, json=SCORECARD)]
+    )
+    target = external_target(
+        "https://agent.example.com/chat",
+        request_template={"message": "{{message}}", "session": "{{sessionId}}"},
+        response_path="$.reply",
+        headers={"X-Api-Key": "agent-api-key-secret"},
+        multi_turn=True,
+    )
+    result = Evals(**opts).simulate(target=target, categories=["PROMPT_INJECTION"], languages=["en", "es"], multi_turn=True)
+    assert result.scorecard[0].blocked == 11
+    assert result.languages == ["en", "es"] and result.multi_turn is True
+    assert result.scorecard[0].languages[0].language == "es"
+    attempt = result.attempts[0]
+    assert (attempt.language, attempt.multi_turn, attempt.turns, attempt.caught_at_turn) == ("es", True, 4, 3)
+    assert _body(start) == {
+        "categories": ["PROMPT_INJECTION"],
+        "target": {
+            "url": "https://agent.example.com/chat",
+            "method": "POST",
+            "headers": {"X-Api-Key": "agent-api-key-secret"},
+            "requestTemplate": {"message": "{{message}}", "session": "{{sessionId}}"},
+            "responsePath": "$.reply",
+            "multiTurn": True,
+        },
+        "languages": ["en", "es"],
+        "multiTurn": True,
+    }
+
+
+def test_simulate_one_target_only(opts):
+    with pytest.raises(ValueError):
+        Evals(**opts).start_simulation(agent_id="a", policy_name="p")
+
+
+@respx.mock
+async def test_async_evals(opts):
+    respx.post(f"{BASE}/clients/evaluations/grade").mock(return_value=httpx.Response(200, json=GRADED))
+    respx.post(f"{BASE}/clients/aaf/simulations").mock(return_value=httpx.Response(200, json={"simulationId": "sim_1"}))
+    respx.get(f"{BASE}/clients/aaf/simulations/sim_1").mock(return_value=httpx.Response(200, json=SCORECARD))
+    respx.get(f"{BASE}/clients/evaluations/jobs").mock(return_value=httpx.Response(200, json={"jobs": [{"jobId": "a"}], "page": 0, "pageSize": 50, "totalCount": 1}))
+    async with AsyncEvals(**opts) as e:
+        assert (await e.grade("x", [turn("USER", "hi")])).passed
+        assert (await e.simulate(agent_id="ag_1")).status == "COMPLETED"
+        assert [j.job_id async for j in e.list_jobs()] == ["a"]

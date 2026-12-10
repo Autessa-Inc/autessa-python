@@ -1,0 +1,56 @@
+# The uv workspace for every package in this repo. Each package under
+# packages/ is built and published on its own.
+[project]
+name = "autessa-python-workspace"
+version = "0.0.0"
+requires-python = ">=3.10"
+description = "Workspace for the Autessa Python packages (not published)."
+dependencies = []
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["packages/*"]
+
+[tool.uv.sources]
+autessa-core = { workspace = true }
+autessa-firewall = { workspace = true }
+autessa-redact = { workspace = true }
+autessa-rag = { workspace = true }
+autessa-messaging = { workspace = true }
+autessa-phone = { workspace = true }
+autessa-evals = { workspace = true }
+autessa-approvals = { workspace = true }
+autessa-cards = { workspace = true }
+autessa-agents = { workspace = true }
+autessa-synth = { workspace = true }
+autessa-sdk = { workspace = true }
+autessa-cdk = { workspace = true }
+
+[dependency-groups]
+dev = [
+  "autessa-core",
+  "autessa-firewall",
+  "autessa-redact",
+  "autessa-rag",
+  "autessa-messaging",
+  "autessa-phone",
+  "autessa-evals",
+  "autessa-approvals",
+  "autessa-cards",
+  "autessa-agents",
+  "autessa-synth",
+  "autessa-sdk",
+  "autessa-cdk",
+  "pytest>=8.0",
+  "pytest-asyncio>=0.24",
+  "respx>=0.21",
+  "datamodel-code-generator>=0.26",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["packages", "tests"]
+addopts = "--import-mode=importlib"

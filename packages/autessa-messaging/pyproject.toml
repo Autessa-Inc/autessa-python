@@ -1,0 +1,44 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "autessa-messaging"
+dynamic = ["version"]
+description = "Send SMS and email through your Autessa message tools."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+authors = [{ name = "Autessa, Inc." }]
+keywords = ["autessa", "sms", "email"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Operating System :: OS Independent",
+  "Typing :: Typed",
+]
+dependencies = [
+  "autessa-core>=0.1.0,<0.2",
+]
+
+[project.urls]
+Homepage = "https://docs.autessa.com"
+Repository = "https://github.com/Autessa-Inc/autessa-python"
+Issues = "https://github.com/Autessa-Inc/autessa-python/issues"
+Changelog = "https://github.com/Autessa-Inc/autessa-python/blob/main/packages/autessa-messaging/CHANGELOG.md"
+
+[tool.hatch.version]
+path = "src/autessa/messaging/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/autessa"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "README.md", "LICENSE", "CHANGELOG.md"]

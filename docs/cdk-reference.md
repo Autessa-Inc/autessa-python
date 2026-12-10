@@ -1,0 +1,449 @@
+# Autessa CDK reference (Python)
+
+The full reference for `autessa-cdk`. The [package README](../packages/autessa-cdk/README.md) has the quickstart.
+
+## Project layout
+
+```
+autessa.config.py      # your resources (or autessa.yaml)
+autessa.stages.yaml    # the tenants you deploy to
+tools/*.as             # AutessaScript tool sources
+types/*.as             # AutessaScript types
+apps/<name>/           # React apps
+.autessa/              # build output (add it to .gitignore)
+```
+
+A full example is in [`examples/as-code/order-desk`](../examples/as-code/order-desk).
+
+## Resources
+
+Each resource takes the project, a **logical id** and its settings. The logical id is how deploys
+match things up, so keep it stable. Renaming it means delete and re-create.
+
+| Construct | What it is |
+|---|---|
+| `Table(columns=[Column(...)])` | An AutessaDB table. Columns can be `indexed`, `masked`, `sensitive`. |
+| `Tool(source=, inputs=, outputs=, auth_gate=)` | An AutessaScript tool from a `.as` file, or a built-in tool type with `config={"toolConfig": ...}`. `auth_gate` is below. |
+| `save_method_link_tool`, `list_methods_tool`, `revoke_method_tool`, `charge_saved_method_tool` | The saved payment method tools. See [below](#saved-payments-caller-checks-and-app-keys). |
+| `Type(source=)` or `Type(script=)` | A shared AutessaScript type from `types/*.as`, saved in the tenant's script library. `build` hashes the file, like a tool source. |
+| `Agent(instructions=, model=, tools=, firewall=, memory=, agent=)` | An agent. `model` is `small`, `large` or a model catalog slug. `firewall` is its settings (`firewall={"mode": "ENFORCE"}`, which make a policy named `<agent>Firewall`), a `FirewallPolicy`, or its logical id. `agent={...}` passes any other agent settings through, and a key there wins over the short form. |
+| `Manager(agents=)` | Routes work between agents. |
+| `Trigger(table=, trigger_type=, invoke_tool=)`, `ScheduledEvent`, `Webhook` | Things that start work. |
+| `McpServer(url=)` | An MCP server agents can use. |
+| `App(dir=, build_command=, out_dir=, grants=)` | A React app. `grants` is what its visitors may reach (below). `build` sends its source files (like `autessa app push`); Autessa builds and publishes it. `build_command` runs first when set, and `out_dir` is left out. |
+| `PhoneNumber(number= or area_code=/country=/capabilities=, agent= or external_agent=, voice=, greeting=)` | A company phone number and where its calls go. Deploy binds `number` (E.164), or else an unrouted number that meets the requirement. It buys one only with the stage's `allowPhonePurchase: true` **and** `deploy --allow-purchase`, and never releases a number. |
+| `FirewallPolicy(policy=)` | Named firewall settings to share between agents: pass it as `Agent(firewall=policy)`. For one agent, `firewall={...}` on the agent is shorter. The settings are the names in `FIREWALL_POLICY_SETTINGS`; `build` refuses any other. To block prompt injection, set `injectionThreshold` and add a `BLOCK` rule on `injection.score`. |
+| `AppKey(secret_name=, allowed_hosts=, bound_tools=, scopes=, rotation=)` | A scoped key a deploy makes and seals. See [below](#saved-payments-caller-checks-and-app-keys). |
+| `SecretRef(name=)` | An existing Autessa Secret, by name. Only the name goes in the project; the value never does. Deploy checks it exists and binds it. Pass it as `McpServer(auth_secret=)` or `external_agent={"auth_secret": ...}`. |
+| `Grant(principal=company_role("Developer"), resource=, level=)` | Give an existing company role, `group("name")` (a team) or `member("{{email}}")` access to a resource. |
+| `Role`, `RowLevelSecurity` | Which table rows people can see. A role's `permissions` are `<table>_READ` or `<table>_WRITE` strings (see below). A `Role` is not a company role, so it can't be a `Grant` principal. |
+| `ApiKeyScope` | Which resources an existing API key can reach. |
+
+`project.variable("model", default="small")` returns `{{model}}`. Use it anywhere. `diff` and
+`deploy` send the stage's values, and Autessa fills them in (values travel as strings). `{{name}}`
+is the one placeholder form; `build` rewrites older `{{var.name}}` and `${var.name}` to it.
+
+`build` writes Manifest v2 as the deploy API takes it: resources in the bundle shape (`tables` with
+an AutessaDB `schema`, `tools` with `tool` and `source: {path, hash}`), apps in a top-level `apps`
+list, grants with a typed principal (`ROLE`, `TEAM`, `USER` or `COMPANY`), row-level security per
+table and role, firewall settings per agent, `types` and `phoneNumbers` with their settings, and
+`secretRefs` by name.
+
+An app's `entry`, `custom_domain` and `auth` show up in `diff` as ordinary changes, are undone by
+`rollback` and come back from `pull`. Anything that widens access is flagged:
+
+```python
+App(project, "Portal", dir="apps/portal", entry="home.html", custom_domain="orders.example.com",
+    auth={"mode": "CUSTOM_AUTH", "public_slug": "orders", "auth_table_name": "Customers",
+          "enabled_providers": ["PASSWORD", "GOOGLE"], "session_duration_hours": 12})
+```
+
+- `auth["mode"]` is `COMPANY_MEMBERS`, `PUBLIC`, `CUSTOM_AUTH` or `TOKEN`. Every mode but `COMPANY_MEMBERS`
+  needs `public_slug`. A `custom_domain` needs a mode other than `COMPANY_MEMBERS`.
+- `entry` is one of the app's files. It ships as `index.html`, because apps are served from there.
+- Leave `auth` or `custom_domain` out and the app's settings stay as they are. If an earlier deploy set
+  them, Autessa undoes only what the project set; a domain added by hand is never removed.
+- `AUTH_CODE` is refused: the access code would be in the project. Turn it on in the app's settings and
+  leave `auth` out of the app.
+
+An app's **grants** (the tools, agents, managers and tables its visitors may reach) live in the project
+too, so a deploy that adds a tool to the app's code can grant it in the same change:
+
+```python
+App(project, "Portal", dir="apps/portal", auth={"mode": "PUBLIC", "public_slug": "orders"},
+    grants={"tools": [lookup], "agents": [agent], "tables": [{"table": orders, "operations": ["READ"]}]})
+```
+
+- Every deploy applies them, and `diff` shows them as an access change (**WIDENS** when anything is added).
+- Leave `grants` out and the app's grants stay as they are. `grants={}` grants nothing.
+- The `tools=`, `agents=` and `tables=` arguments only say what the app's code uses; they grant nothing.
+- `build` refuses a grant to a name that isn't in the project, and grants on a `COMPANY_MEMBERS` app (it acts
+  as each viewer, so grants don't apply).
+
+A role's `permissions` are shorthand for table policies: `<table>_READ` (every row, read-only) or
+`<table>_WRITE` (every row, writable). `<table>` is a table in the project (case, dashes and underscores
+don't matter), or `TABLE` for all of them. `build` refuses anything else. A policy written out for the same
+table wins, and `pull` returns these as `tablePolicies`. Use `RowLevelSecurity` for finer access.
+
+A phone number answered by your own agent:
+
+```python
+token = SecretRef(project, "BridgeToken", name="order-bridge-token")
+PhoneNumber(
+    project, "AfterHoursLine", number="+12065550100",
+    external_agent={"url": "wss://agent.example.com/calls", "mode": "AUDIO", "auth_secret": token,
+                    "firewall": True, "redact_after_call": True},
+)
+```
+
+## Saved payments, caller checks and app keys
+
+**Saved payment methods.** Four small tools, one per job. Required settings become arguments. `inputs` adds optional ones, and `fixed` gives a setting one value that callers can't change:
+
+```python
+save_method_link_tool(project, "SaveCard", inputs=["customerEmail", "terms"], fixed={"connectorId": connector})
+list_methods_tool(project, "ListCards", fixed={"connectorId": connector})
+revoke_method_tool(project, "RemoveCard", fixed={"connectorId": connector})
+charge_saved_method_tool(project, "ChargeBill", fixed={"connectorId": connector}, inputs=["description"])
+```
+
+The customer sets their own maximum on the hosted page. `idempotencyKey` is one per bill, so calling again can't charge twice.
+
+**Check a caller against your own records.** A tool with an `APP_RECORD` gate runs only after the caller keys in what you ask for. Your verifier tool gets it as private arguments and answers `{verified, subject}`. `subject` always fills `subject_arg`, so the agent can't open anyone else's record, and the digits stay out of transcripts and tool history:
+
+```python
+verify_caller = Tool(project, "VerifyCaller", source="tools/verify_caller.as")
+Tool(project, "GetBalance", source="tools/get_balance.as", auth_gate=AuthGate(
+    methods=["APP_RECORD"],
+    verifier_tool=verify_caller,
+    verify_fields=[VerifyField("pin", "Key in your six digit PIN.", min_digits=6, max_digits=6)],
+    subject_arg="accountRef",
+    freshness_minutes=15,
+))
+```
+
+**App keys.** A deploy makes a scoped key, as the admin deploying, and seals it in a Secret. Nobody sees the value, and it shows as `WIDENS` in the diff. Tools read it with `secrets.ref('portal-site-key')`, or `{{secret:<logical id>}}` in settings. Change `rotation` to make a new key. The deploy key's owner must be a company admin:
+
+```python
+AppKey(project, "SiteKey", secret_name="portal-site-key", allowed_hosts=["api.autessa.com"], bound_tools=[get_logo],
+       scopes=[{"ref": assets, "operations": ["READ"]}], rate_limit_per_minute=600)
+```
+
+## Stages
+
+```yaml
+stages:
+  - name: dev
+    tenant: <tenant id>
+    deployKeyEnv: AUTESSA_DEPLOY_KEY_DEV
+    variables: { model: "small" }
+  - name: prod
+    tenant: <tenant id>
+    deployKeyEnv: AUTESSA_DEPLOY_KEY_PROD
+    variables: { model: "large" }
+    permissions: { drift: report }      # or reset
+    allowPhonePurchase: false           # true lets deploy buy a phone number (still needs --allow-purchase)
+fanout:                                 # the same project, many tenants
+  - name: customers
+    tenants: [<tenant id>, <tenant id>]
+    deployKeyEnv: AUTESSA_DEPLOY_KEY_FANOUT_{TENANT}
+```
+
+`--stage` takes a stage name or a fanout name. Keys always come from the environment: each stage's
+`deployKeyEnv` (a fanout tenant's defaults to `AUTESSA_DEPLOY_KEY_<TENANT>`). A stage without `deployKeyEnv`
+reads `AUTESSA_DEPLOY_KEY`; a stage with one never falls back to it.
+
+Autessa doesn't tell the CDK which tenant a key belongs to: the key alone decides which tenant a command
+reads or changes. So before it sends anything for a stage, the CDK refuses a stage with no `tenant`, a
+`tenant` that is still a placeholder (`<tenant id>`, or an id with a word such as `your`, `tenant`,
+`company` or `example` in it, like `YOUR_DEV_COMPANY_ID`), and a key that is also the key in another
+tenant's variable in `autessa.stages.yaml` (the same key id). It can't tell whether two different keys were
+swapped, so keep each tenant's key in its own variable.
+`allowPhonePurchase` (default false) is sent with every preview and apply; without it Autessa never
+plans to buy a number.
+
+## Deploy keys
+
+A company admin creates a key per tenant in Autessa under Settings → Deploy keys, or from the terminal with the [Autessa CLI](https://docs.autessa.com/docs/cli):
+
+```bash
+autessa deploy-keys create --name "CI main" --scopes DEPLOY_DIFF,DEPLOY_APPLY --stageName production
+autessa deploy-keys list
+autessa deploy-keys rotate --keyId <keyId>
+autessa deploy-keys revoke --keyId <keyId>
+```
+
+In `--scopes`, `DEPLOY_DIFF` is "Preview changes" and `DEPLOY_APPLY` is "Deploy"; `autessa deploy-keys create --help` lists the others. `create` and `rotate` print the secret once, so save it straight into your CI's secret store. Scripts, agents and apps can't run these commands.
+
+## Test locally
+
+Run a project's tools, click through its apps, and catch deploy failures on your own machine, with no account, keys or network.
+
+**Quickstart**
+
+1. Add a test file, `tests/refunds.test.yaml`:
+
+   ```yaml
+   name: Refunds
+   clock: 2026-03-01T12:00:00Z
+   seed:
+     Orders:
+       - { orderId: A1, customerEmail: ana@example.test, total: 20 }
+   cases:
+     - name: a recent order can be refunded
+       run: CheckRefundEligibility
+       inputs: { total: 20, daysSinceDelivery: 3 }
+       expect:
+         response: { eligible: true, needsApproval: false }
+   ```
+
+2. Run it:
+
+   ```bash
+   autessa-cdk test
+   ```
+
+   ```
+   Refunds
+     ok   a recent order can be refunded
+
+   1 passed, 0 failed
+   ```
+
+3. Before you deploy, check for what a deploy would refuse:
+
+   ```bash
+   autessa-cdk test --before-deploy
+   ```
+
+4. Click through your apps, with sample data from `autessa.dev.yaml`:
+
+   ```bash
+   autessa-cdk dev
+   ```
+
+**What the fake gives your tools**
+
+| Your code uses | Locally |
+|---|---|
+| Tables | In-memory, built from your `Table` definitions: column types, required columns, select options, append-only, masked columns, row security |
+| `tools.invokeById`, `tools.invokeAll` | Calls between project tools, through `{{ref:<logicalId>}}`. Nested tools inherit the caller's variables |
+| Table triggers | A tool trigger runs after the tool that wrote the row |
+| `variables`, `response`, `console` | As on the platform: inputs arrive as strings, and logs are captured |
+| `secrets.*` | Values come from `.env.test`, by the name in your `SecretRef` (`carrier-api-token=...`). Keep this file out of git |
+| `llm`, `agents`, `api.*`, SMS, email, `autessa.*` | Stubs you define. Every call is recorded, and a call nothing answers fails as a failed call would |
+| `Date`, `Math.random`, `waitUtils.sleep` | A fake clock: set it, move it, and sleep costs no real time. It moves 1 ms per tool run, so ids built from the time stay unique. `Math.random` repeats |
+
+Production rules that apply locally: scripts are synchronous with no filesystem, network, `fetch`, timers or `require`; a script time limit (60 seconds by default); requests to private addresses are blocked; a tool, table or secret that the project doesn't declare fails the way it would in a tenant; and script failures get the same categories (`JS_REFERENCE_ERROR` and so on).
+
+**Test files**
+
+Test files are the same in every language: `tests/**/*.test.yaml` (or `.yml`, `.json`). Each case starts from empty tables, then applies the file's `seed`, `stubs` and `clock`, then its own.
+
+```yaml
+cases:
+  - name: a customer sees only their own orders
+    as: { role: Customer, user: { email: ana@example.test } }   # a role name also works
+    seed:
+      Orders:
+        - { orderId: B2, customerEmail: ben@example.test }
+    stubs:
+      llm: [{ when: { userContains: refund }, reply: "yes" }]
+      agents: { ReturnsAgent: "Hello" }
+      http: [{ when: { method: POST, url: "https://carrier.example/*" }, reply: { status: 200, body: { ok: true } } }]
+      tools: { SendReceipt: { sent: true } }        # replaces a tool
+      sdk: { payments.createInvoice: { id: inv_1 } }
+    run: GetOrder
+    inputs: { orderId: B2 }
+    expect:
+      response: { found: false }        # matches the keys you list
+      rows: { Orders: { count: 1, contains: [{ orderId: B2 }] } }
+      calls: { llm: { count: 0 } }
+      changes: { Orders: { inserted: 0 } }
+      logs: looked up B2
+```
+
+- `as`: a project role, `{role, user}`, `{anonymous: true}` or `{system: true}`. With no `as`, the tool runs as the table owner, who sees everything.
+- `steps:` runs several tools in turn on the same data; each step takes `run`, `inputs`, `as`, `advance` (`1d`), `seed` and `expect`.
+- `expect.error`: text, or `{category, contains}`. Without it, a failed run fails the case.
+- Matchers: `{ $contains: text }`, `{ $matches: regex }`, `{ $any: true }`, `{ $absent: true }`, `{ $gte: 1 }`, `{ $lte: 1 }`.
+- An unknown key is an error, so a typo can't pass silently.
+
+**Tests in code**
+
+```python
+from autessa.cdk import Harness
+
+with Harness.load(".") as h:              # builds the project in this folder
+    h.table("Orders").seed({"orderId": "A1", "total": 20})
+    h.llm("yes", {"userContains": "refund"})   # also agent, http, tool, sdk, stub
+    h.clock.set("2026-03-01T12:00:00Z")
+
+    r = h.run("GetOrder", {"orderId": "A1"}, as_="SupportStaff")
+    assert r.json["found"] is True        # also ok, response, error, error_category, logs, calls, changes
+
+    h.table("Orders").rows(orderId="A1")
+    h.calls("llm")
+    h.changes()                           # since the last h.snapshot()
+```
+
+A stub's reply can be a Python function of the request.
+
+**Before you deploy**
+
+`autessa-cdk test --before-deploy` builds the project, then checks offline for: bad `{{ref:...}}` and `{{secret:...}}`, tables, tools and secrets the project doesn't declare, a `SecretRef` missing from `.env.test` (a note when there is no `.env.test`), scripts that don't parse or use what the sandbox lacks, `tools.invoke` (the helper is `tools.invokeById`), `seedData` (a deploy refuses it), indexes that name a missing column, resources (500) and tools (200 unless the stage sets `limits: { maxTools: N }`), missing required variables, and permissions, apps, app keys or verify-before-use gates that name something that isn't there. It exits with code 7 on a problem.
+
+`deploy` runs the same checks first and stops before anything is sent. If Autessa has raised your company's tool limit, say so on the stage with `limits: { maxTools: N }`, and the checks use it. The server still enforces the real limit on every preview. `--skip-checks` turns the checks off, for the rare day they are wrong.
+
+**Apps**
+
+`autessa-cdk dev` builds each app and serves it from port 5400 upward against the fake, so an app's tool, table and agent calls run locally. Each app gets a small bar for picking who you are signed in as, and for resetting the data. The bar only exists in `autessa-cdk dev`.
+
+Agents' model turns: `dev` and `chat` use Autessa's models (`--stub` or `--models stub` for stubbed replies).
+`test` stays stubbed, so tests run offline and repeat, unless a case or file sets `models: autessa` or you pass
+`--models autessa`. A case runs an agent with `run: <AgentLogicalId>` and `inputs: { message: ... }`; its
+`stubs.agents` can answer each model turn (`when: { agent, turn }`) with text, `{ toolCalls: [...] }` or
+`{ blocked: true, safeReply }`, and the tool calls run the project's tools.
+
+**Chat locally** behaves as the deployed agent would. Each turn goes to Autessa with the agent's settings exactly
+as the project defines them, the conversation, the tools' schemas and the variables' values (each default; in
+`dev` and `test`, the stage's). Autessa answers it the same way it answers a turn for the deployed agent: same
+instructions and variables, same model (yours too, through `customModel`), same firewall. Only the tool calls
+run here, and they go back to Autessa until it answers. The key is `AUTESSA_API_KEY` (else
+`AUTESSA_DEPLOY_KEY`), at `AUTESSA_BASE_URL`. `--as-user <email>` sets the signed-in app user the agent sees.
+
+- Some agents only run in a tenant: ones that search a knowledge table, use an MCP server, or call built-in
+  tools such as email or the phone keypad. For those, chat stops with: "This agent uses features that run
+  only in Autessa. Run it with --stage <name> to chat with it in that stage's tenant."
+
+**Chat in a stage's tenant:** `autessa-cdk chat <AgentLogicalId> --stage <name>` chats with the agent in that
+stage's tenant, where its tools, knowledge table and MCP server are the ones you deployed there and run in
+Autessa. It uses the stage's deploy key, which needs the "Chat with agents from your machine" permission.
+The first time, it creates an agent named `local-harness-agent` in the tenant; after that it
+gives that agent the settings of whichever agent you chat with. Nothing is deployed: deploy history and rollback
+don't change. Deploy the project to the stage first, so the agent's tools are there. The output is the same as
+local chat: the reply, and any tool calls the response reports.
+
+Sample data comes from `autessa.dev.yaml`:
+
+```yaml
+seed:
+  Orders:
+    - { orderId: A1, customerEmail: ana@example.test }
+run:                    # tools to run after seeding
+  - { tool: LoadStarterData }
+actors:                 # who the picker offers. Default: the owner and each role
+  - { id: ana, label: Ana, group: Customers, as: { role: Customer, user: { email: ana@example.test } } }
+```
+
+If an app's source has no `src/autessa` library, `autessa-cdk dev` writes the platform's app kit there, the same files Autessa writes when it publishes (`services/tool.ts`, `components/` and the rest), so an app that imports them builds and runs locally with nothing hand-made. It is never uploaded, and a later run refreshes it. A library you put there yourself is left alone. Sign-in is the one local difference: you are whoever the bar says, and the app kit's signed-in user calls answer `{}`.
+
+**What local testing can't prove**
+
+Passing locally doesn't prove a tool works in a tenant. Run it there before you rely on it.
+
+- **Engine.** The local runner runs scripts through a bundled Node runner (Node 18 or later must be on your PATH), in an isolated `vm` context. The language is modern JavaScript, but it is not the engine a tenant uses, so error wording can differ, and so can what `console.log` prints for an object.
+- **Performance.** Nothing here measures speed, cold starts, real timeouts or platform rate limits. The time limit is a local default, not your tenant's.
+- **Models and agents.** Stubs return what you wrote. No model runs, so prompts, tool choice, firewall policies and voice are untested.
+- **Outside services.** HTTP, SMS, email, connectors and payments are stubbed, so a stub proves your code handles that reply, not that the service sends it. Secret allowed-hosts aren't modeled: locally a secret goes to any https host.
+- **Database.** Filters, sorting and paging follow AutessaDB's rules on an in-memory list. There's no real SQL, so joins, aggregates, vector and semantic search, computed columns and file storage aren't run (stub those tools). Tables and writes aren't concurrent, and paging cursors are simple offsets.
+- **Permissions.** Row security and column rules are checked from your project's roles. Grants, API key scopes, app sign-in, and anything set in the tenant outside the project aren't enforced, and a tenant's existing data and limits aren't known.
+- **Schedules and webhooks.** Scheduled events don't fire on their own; run their tools from a test. Agent and manager triggers don't run. Tool triggers run right after the tool that wrote the row, not on a queue.
+- **`autessa.*` methods.** Apart from table calls and `user.role`, these need a stub, and a misspelled method isn't caught.
+- **Helpers.** `queues`, `vault`, `computePlan` and `telehealth` throw unless stubbed.
+- **`--before-deploy`** never contacts a tenant, so it can't see drift, existing resources, or anything `diff` shows. Run `diff` too.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `autessa-cdk build` | Writes `.autessa/manifest.json` and `.autessa/files/`. Checks it against the Manifest v2 schema. `--skip-build` doesn't run the apps' build commands. |
+| `autessa-cdk diff --stage X` | Shows creates, updates, deletes and access changes. Marks anything that **WIDENS** access, anything that costs money (**WILL PURCHASE**, today only buying a phone number), any existing resource the deploy takes over (**ADOPT**) and any dropped column (**DELETES DATA**). `--fail-on-widen` exits 3. |
+| `autessa-cdk deploy --stage X` | Uploads only the files Autessa doesn't have, shows the diff, asks, applies, and waits. It refuses changes that widen access unless you pass `--allow-widen`, changes that cost money unless you pass `--allow-purchase`, changes that take over an existing resource unless you pass `--adopt`, and changes that delete columns unless you pass `--allow-destructive`. `--yes` skips the question; `--prune` deletes resources you removed. |
+| `autessa-cdk rollback --stage X [--to <id>]` | Goes back to the last good deployment, or a given one. |
+| `autessa-cdk deployments --stage X` | Lists past deployments. |
+| `autessa-cdk pull --stage X [--resources a,b]` | Writes the tenant's resources to `autessa.yaml` and downloads tool sources. `--resources` takes logical ids or kinds (`tables`, `tools`, ...), and what they depend on comes too. An agent's firewall policy comes back in `firewallPolicies` as `{ logicalId: <Policy>.<Agent>, agent: <Agent>, setting }`, the same entry `build` writes for an agent's `firewallPolicy`, so the file deploys back unchanged. `firewallPolicies` (or a policy's logicalId) also brings the agents it's on. |
+| `autessa-cdk init agent <name>` | Writes a new project in `<name>/`: one `Agent`, one `Tool` (`tools/lookup.as`), its `firewall=` setting, a `dev` stage, offline tests and a README. It never overwrites a file. |
+| `autessa-cdk test [--before-deploy]` | Runs `tests/**/*.test.yaml` on your machine, with no account. `--before-deploy` runs the offline checks instead. See [Test locally](#test-locally). |
+| `autessa-cdk dev` | Serves the project's apps locally with sample data. |
+| `autessa-cdk chat <AgentLogicalId>` | Talks to a project agent on your machine. Autessa answers each turn as it would for the deployed agent, with `AUTESSA_API_KEY` (a developer key made by a company admin, such as the free key if you signed up yourself, or an API key with the "Run agents locally" permission); its tools run in the local runner and each tool call is printed. `--as-user <email>` sets the app user the agent sees; `--stub` uses stubbed replies; `-m "text"` sends a message without prompting. `--stage <name>` chats with it in that stage's tenant instead, with the stage's deploy key. |
+
+Exit codes (the same in every language):
+
+| Code | Meaning |
+|---|---|
+| 0 | Done. |
+| 1 | Error: a request failed, a test failed, or the deployment FAILED. |
+| 2 | Usage: the command line is wrong. |
+| 3 | Refused: a change widens access (`deploy` without `--allow-widen`, or `diff --fail-on-widen`). |
+| 4 | Refused: a change costs money (`deploy` without `--allow-purchase`). |
+| 5 | Refused: a change takes over an existing resource (`deploy` without `--adopt`). |
+| 6 | Refused: a change deletes data (`deploy` without `--allow-destructive`). |
+| 7 | Refused: the offline checks found a problem (`test --before-deploy`, or `deploy` without `--skip-checks`). |
+
+When several refusals apply, the lowest code wins.
+
+A purchase shows up in the diff like this:
+
+```
+  + create  PhoneNumber      OrderLine
+  $ WILL PURCHASE  PhoneNumber      OrderLine  WILL PURCHASE a +1 (415) number
+...
+1 to create, 0 to update, 0 to delete, 0 access change(s), 1 change WILL PURCHASE.
+WILL PURCHASE: these changes cost money. deploy needs --allow-purchase:
+  - PhoneNumber OrderLine: WILL PURCHASE a +1 (415) number
+```
+
+Deploys are safe to re-run: the same project and stage always send the same idempotency key.
+
+Each deploy and rollback tells Autessa where it came from, for the tenant's Deployments page: `CLI`, or
+`GITHUB_ACTION` inside a GitHub Actions run, with the repo, ref, commit, actor and a link to the run. Only
+names and links are sent, never a secret. From your own code, `DeployClient(source="API")`.
+
+`deploy` runs the offline checks first and exits 7 on a problem.
+
+## Existing resources and dropped columns
+
+The first deploy to a tenant may find a table, tool, agent or app already there under a project name. `diff` marks it **ADOPT**, and `deploy` stops until you pass `--adopt`: the project's version then replaces it, and the stage owns it from then on.
+
+`diff` compares each table with what is in the tenant now:
+
+- A column you added is added, an index you turn on or off is applied, and a select option you add is added.
+- A column you dropped is marked **DELETES DATA**, and `deploy` stops until you pass `--allow-destructive`. A column the project never declared (added by hand, or on an adopted table) is left alone, and `diff` names it.
+- A change Autessa can't make in place, such as a new column type or masking an existing column, stops the preview with what to do instead.
+
+```
+  ~ update  tables           Notes  (-column old (deletes its data), +column fresh)
+  # DELETES DATA  tables           Notes  -column old (deletes its data)
+```
+
+A resource changed in the tenant since the last deploy shows `edited in the tenant` in `diff`, and the deploy replaces those edits with the project's version.
+
+## References in scripts and apps
+
+A tool's source and an app's files can't hold an id you don't know yet. Write `{{ref:<logical id>}}` there, and the deploy fills in the tenant id once everything exists, so tools can call each other in a circle. In code, `tool.id_ref` gives you the token.
+
+```js
+// tools/escalate.as
+const LOOKUP_TOOL_ID = "{{ref:LookupOrder}}";
+```
+
+A reference can name a table, tool, agent, manager, schedule, webhook, MCP server or app in the project. `build` refuses any other name and says which file has it. `diff` still compares the tokens, so a new id somewhere else is not a change to your source.
+
+## From Python
+
+```python
+from autessa.cdk import DeployClient, format_diff, build
+
+result = build(".")
+client = DeployClient()                      # reads AUTESSA_DEPLOY_KEY
+client.sync_files(result.files)              # tool sources are read by hash
+preview = client.preview(result.manifest, "dev", variables={"model": "small"})
+print(format_diff(preview, stage="dev"))
+client.deploy(result.manifest, "dev", variables={"model": "small"})   # allow_widen=True to widen access
+# A deploy that buys a phone number needs both the stage setting and the explicit allow:
+client.deploy(result.manifest, "dev", allow_phone_purchase=True, allow_purchase=True)
+```
+
+`deploy` raises `WidensAccessError` or `PurchaseNotAllowedError` (each with `.preview` and `.count`)
+before anything is applied.

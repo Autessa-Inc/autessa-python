@@ -1,0 +1,8 @@
+Copyright 2026 Autessa, Inc.
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+autessa-cdk includes the Autessa CDK local runner and app kit, built from
+https://github.com/Autessa-Inc/autessa-js. The runner bundles third-party npm packages
+under their own licenses; see
+packages/autessa-cdk/src/autessa/cdk/_harness/THIRD_PARTY_NOTICES.md.

@@ -1,0 +1,876 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://api.autessa.com/clients/deploy/schema",
+  "title": "Autessa Manifest v2",
+  "description": "What `build` writes to .autessa/manifest.json and the deploy API applies. A superset of the marketplace bundle manifest: the same resource definitions, each with a stable logicalId (cross-references between resources use logicalIds), plus apps pushed from source, permissions, firewall settings, per-stage variables and content-hashed files.",
+  "type": "object",
+  "required": [
+    "schemaVersion"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": {
+      "const": 2
+    },
+    "project": {
+      "type": "string",
+      "description": "Project name (display only)."
+    },
+    "metadata": {
+      "type": "object",
+      "description": "Bundle metadata (name, description, author, tags...).",
+      "additionalProperties": true
+    },
+    "resources": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tables": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ManifestV2_table"
+          }
+        },
+        "tools": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ManifestV2_tool"
+          }
+        },
+        "agents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ManifestV2_agent"
+          }
+        },
+        "managers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ManifestV2_manager"
+          }
+        },
+        "scheduledEvents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ManifestV2_resource"
+          }
+        },
+        "webhooks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ManifestV2_resource"
+          }
+        },
+        "mcpServers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ManifestV2_resource"
+          }
+        },
+        "externalConnectors": {
+          "type": "array",
+          "description": "Connections can't be created from a manifest: each is linked to the tenant's matching connection.",
+          "items": {
+            "$ref": "#/$defs/ManifestV2_resource"
+          }
+        },
+        "types": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ManifestV2_type"
+          }
+        },
+        "secretRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ManifestV2_secretRef"
+          }
+        },
+        "phoneNumbers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ManifestV2_phoneNumber"
+          }
+        },
+        "appKeys": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ManifestV2_appKey"
+          }
+        }
+      }
+    },
+    "resourceDependencies": {
+      "type": "object",
+      "description": "Extra ordering edges: logicalId -> logicalIds it needs first.",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ManifestV2_logicalId"
+        }
+      }
+    },
+    "apps": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ManifestV2_app"
+      }
+    },
+    "permissions": {
+      "$ref": "#/$defs/ManifestV2_permissions"
+    },
+    "firewallPolicies": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ManifestV2_firewallPolicy"
+      }
+    },
+    "variables": {
+      "type": "object",
+      "description": "Placeholders resolved per stage: {{name}} anywhere in resources, apps, permissions, firewallPolicies or metadata.",
+      "additionalProperties": {
+        "$ref": "#/$defs/ManifestV2_variable"
+      }
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ManifestV2_fileRef"
+      }
+    }
+  },
+  "$defs": {
+    "ManifestV2_agent": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/ManifestV2_resource"
+        }
+      ]
+    },
+    "ManifestV2_apiKeyScope": {
+      "type": "object",
+      "required": [
+        "keyName"
+      ],
+      "description": "Which project resources an existing client API key (matched by name) may reach. Deploy never creates keys.",
+      "properties": {
+        "logicalId": {
+          "$ref": "#/$defs/ManifestV2_logicalId"
+        },
+        "keyName": {
+          "type": "string"
+        },
+        "resources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ManifestV2_logicalId"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "ManifestV2_app": {
+      "type": "object",
+      "required": [
+        "logicalId",
+        "name"
+      ],
+      "description": "A React app pushed from its source directory and published, like `autessa app push` + `publish`.",
+      "properties": {
+        "logicalId": {
+          "$ref": "#/$defs/ManifestV2_logicalId"
+        },
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ManifestV2_fileRef"
+          },
+          "description": "Paths relative to the app directory."
+        },
+        "publish": {
+          "type": "boolean",
+          "default": true
+        },
+        "deleteMissingFiles": {
+          "type": "boolean",
+          "default": true
+        },
+        "entry": {
+          "type": "string",
+          "description": "The file served as the app's page, one of files. Default index.html."
+        },
+        "customDomain": {
+          "type": "string",
+          "description": "The company's own address for the app. Needs an auth.mode other than COMPANY_MEMBERS."
+        },
+        "auth": {
+          "$ref": "#/$defs/ManifestV2_appAuth"
+        },
+        "grants": {
+          "$ref": "#/$defs/ManifestV2_appGrants"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ManifestV2_appAuth": {
+      "type": "object",
+      "required": [
+        "mode"
+      ],
+      "description": "Who may open the app. Absent leaves the app's settings alone. An access code is never in the project: turn AUTH_CODE on in the app's settings.",
+      "properties": {
+        "mode": {
+          "enum": [
+            "COMPANY_MEMBERS",
+            "PUBLIC",
+            "AUTH_CODE",
+            "CUSTOM_AUTH",
+            "TOKEN"
+          ]
+        },
+        "publicSlug": {
+          "type": "string",
+          "description": "Required for every mode but COMPANY_MEMBERS."
+        },
+        "authTableName": {
+          "type": "string",
+          "description": "CUSTOM_AUTH: the app's users table."
+        },
+        "requireEmailVerification": {
+          "type": "boolean",
+          "description": "CUSTOM_AUTH."
+        },
+        "enabledProviders": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "PASSWORD",
+              "GOOGLE",
+              "MICROSOFT",
+              "APPLE"
+            ]
+          },
+          "description": "CUSTOM_AUTH."
+        },
+        "sessionDurationHours": {
+          "type": "integer",
+          "description": "Hours visitors stay signed in."
+        }
+      },
+      "additionalProperties": false
+    },
+    "ManifestV2_appGrants": {
+      "type": "object",
+      "description": "What the app's visitors may reach (its hosting permissions), by project logicalId. Absent leaves the app's grants as they are. Not for COMPANY_MEMBERS apps, which act as each viewer.",
+      "properties": {
+        "tools": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "agents": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "managers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "tables": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "table",
+              "operations"
+            ],
+            "properties": {
+              "table": {
+                "type": "string"
+              },
+              "operations": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "READ",
+                    "WRITE",
+                    "DELETE"
+                  ]
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "ManifestV2_appKey": {
+      "type": "object",
+      "required": [
+        "logicalId",
+        "secretName",
+        "allowedHosts",
+        "boundTools",
+        "scopes"
+      ],
+      "description": "A scoped app or site key. Deploy makes it with only these scopes, as the admin deploying, and seals it in the named Secret; the value is never returned or logged. It shows as WIDENS in the diff. Change rotation to rotate it. Reference the Secret with {{secret:<logicalId>}}.",
+      "properties": {
+        "logicalId": {
+          "$ref": "#/$defs/ManifestV2_logicalId"
+        },
+        "name": {
+          "type": "string"
+        },
+        "secretName": {
+          "type": "string"
+        },
+        "allowedHosts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "boundTools": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ManifestV2_logicalId"
+          },
+          "minItems": 1
+        },
+        "scopes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "ref"
+            ],
+            "properties": {
+              "ref": {
+                "$ref": "#/$defs/ManifestV2_logicalId"
+              },
+              "operations": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "READ",
+                    "WRITE",
+                    "DELETE"
+                  ]
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "rateLimitPerMinute": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "rateLimitPerDay": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "rotation": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ManifestV2_fileRef": {
+      "type": "object",
+      "required": [
+        "path",
+        "hash"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "hash": {
+          "$ref": "#/$defs/ManifestV2_sha256"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "ManifestV2_firewallPolicy": {
+      "type": "object",
+      "required": [
+        "agent",
+        "setting"
+      ],
+      "properties": {
+        "logicalId": {
+          "$ref": "#/$defs/ManifestV2_logicalId"
+        },
+        "agent": {
+          "$ref": "#/$defs/ManifestV2_logicalId"
+        },
+        "setting": {
+          "type": "object",
+          "description": "The agent's AI Application Firewall setting: agentSetting (OFF|COMPANY|CUSTOM), mode (OFF|MONITOR|ENFORCE), failMode (OPEN|CLOSED), sections and rules.",
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "ManifestV2_grant": {
+      "type": "object",
+      "required": [
+        "resource",
+        "principal",
+        "level"
+      ],
+      "properties": {
+        "resource": {
+          "$ref": "#/$defs/ManifestV2_logicalId"
+        },
+        "principal": {
+          "$ref": "#/$defs/ManifestV2_principal"
+        },
+        "level": {
+          "$ref": "#/$defs/ManifestV2_level"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ManifestV2_level": {
+      "enum": [
+        "VIEW",
+        "USE",
+        "EDIT",
+        "ADMIN",
+        "READ",
+        "WRITE",
+        "PUBLISH"
+      ]
+    },
+    "ManifestV2_logicalId": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,99}$",
+      "description": "Stable id of a construct, unique in the project. Deploys match resources on it."
+    },
+    "ManifestV2_manager": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/ManifestV2_resource"
+        }
+      ]
+    },
+    "ManifestV2_permissions": {
+      "type": "object",
+      "properties": {
+        "grants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ManifestV2_grant"
+          }
+        },
+        "roles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ManifestV2_role"
+          }
+        },
+        "rowLevelSecurity": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ManifestV2_rowLevelSecurity"
+          }
+        },
+        "apiKeyScopes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ManifestV2_apiKeyScope"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "ManifestV2_phoneNumber": {
+      "type": "object",
+      "required": [
+        "logicalId"
+      ],
+      "description": "A company phone number to bind and route. Deploy binds an existing number (the explicit number, else an unrouted one that meets the requirement) and buys one only when the stage sets allowPhonePurchase: true. It never releases a number.",
+      "properties": {
+        "logicalId": {
+          "$ref": "#/$defs/ManifestV2_logicalId"
+        },
+        "number": {
+          "type": "string",
+          "description": "An existing company number in E.164 (+12065550100)."
+        },
+        "requirement": {
+          "type": "object",
+          "properties": {
+            "country": {
+              "type": "string",
+              "default": "US"
+            },
+            "areaCode": {
+              "type": "string",
+              "pattern": "^[2-9][0-9]{2}$"
+            },
+            "capabilities": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "VOICE",
+                  "SMS"
+                ]
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "routing": {
+          "type": "object",
+          "properties": {
+            "agentRef": {
+              "$ref": "#/$defs/ManifestV2_logicalId"
+            },
+            "externalAgent": {
+              "type": "object",
+              "description": "ExternalAgentRouting {url, mode, authSecretName | authSecretRef, voice, greeting, firewall, redactAfterCall}.",
+              "additionalProperties": true
+            }
+          },
+          "additionalProperties": false
+        },
+        "voice": {
+          "type": "string"
+        },
+        "greeting": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ManifestV2_principal": {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "COMPANY",
+            "ROLE",
+            "TEAM",
+            "USER"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "description": "Role or team name."
+        },
+        "email": {
+          "type": "string",
+          "description": "Member email (USER)."
+        }
+      },
+      "additionalProperties": false
+    },
+    "ManifestV2_resource": {
+      "type": "object",
+      "required": [
+        "logicalId"
+      ],
+      "description": "A bundle resource definition (same fields as the marketplace bundle export) with a logicalId.",
+      "properties": {
+        "logicalId": {
+          "$ref": "#/$defs/ManifestV2_logicalId"
+        }
+      },
+      "additionalProperties": true
+    },
+    "ManifestV2_role": {
+      "type": "object",
+      "required": [
+        "logicalId"
+      ],
+      "description": "An AutessaDB role (row and column security) the project owns.",
+      "properties": {
+        "logicalId": {
+          "$ref": "#/$defs/ManifestV2_logicalId"
+        },
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "tablePolicies": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ManifestV2_tablePolicy"
+          }
+        },
+        "assignments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ManifestV2_principal"
+          }
+        },
+        "permissions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Shorthand for table policies: <table>_READ (every row, read-only) or <table>_WRITE (every row, writable). <table> is a project table's logicalId, or TABLE for all of them. A policy written out for the same table wins."
+        }
+      },
+      "additionalProperties": false
+    },
+    "ManifestV2_rowLevelSecurity": {
+      "type": "object",
+      "required": [
+        "table",
+        "role"
+      ],
+      "description": "A table policy written per table; added to the named project role.",
+      "properties": {
+        "table": {
+          "$ref": "#/$defs/ManifestV2_logicalId"
+        },
+        "role": {
+          "$ref": "#/$defs/ManifestV2_logicalId"
+        },
+        "rowPredicate": {
+          "type": "object"
+        },
+        "columnRules": {
+          "type": "array"
+        },
+        "writeCheck": {
+          "enum": [
+            "NONE",
+            "SAME_AS_READ",
+            "CUSTOM"
+          ]
+        },
+        "writePredicate": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ManifestV2_secretRef": {
+      "type": "object",
+      "required": [
+        "logicalId",
+        "name"
+      ],
+      "description": "An existing Autessa Secret in the target tenant, by name. Deploy checks it exists; it never creates a secret or reads a value. Reference it with {{secret:<logicalId>}} or a field named <x>SecretRef.",
+      "properties": {
+        "logicalId": {
+          "$ref": "#/$defs/ManifestV2_logicalId"
+        },
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ManifestV2_sha256": {
+      "type": "string",
+      "pattern": "^(sha256:)?[0-9a-f]{64}$",
+      "description": "Content hash, written sha256:<hex> (bare hex is accepted too)."
+    },
+    "ManifestV2_table": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/ManifestV2_resource"
+        }
+      ],
+      "properties": {
+        "schema": {
+          "type": "object",
+          "description": "AutessaDB table schema: tableName, columnDefinitions (columnName, columnType, required, defaultValue, indexed, masked, sensitive...), knowledgeBase, vectorize. indexes: [{columns, unique}]. A plain index on one column sets that column's indexed; unique and multi-column indexes are built on the table, shown in the diff, and a unique index the rows already break is refused on the preview with the count of repeats.",
+          "additionalProperties": true
+        },
+        "seedData": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "description": "Not loaded by a deploy: a non-empty list is refused on the preview. Load rows with a tool."
+        },
+        "triggerRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ManifestV2_logicalId"
+          }
+        }
+      }
+    },
+    "ManifestV2_tablePolicy": {
+      "type": "object",
+      "required": [
+        "table"
+      ],
+      "properties": {
+        "table": {
+          "$ref": "#/$defs/ManifestV2_logicalId"
+        },
+        "rowPredicate": {
+          "type": "object",
+          "description": "Same shape as the AutessaDB role API's rowPredicate ({whereGroups, groupsLogicalOperator})."
+        },
+        "columnRules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "columnName": {
+                "type": "string"
+              },
+              "visibility": {
+                "type": "string"
+              },
+              "maskStrategy": {
+                "type": "string"
+              },
+              "writable": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "writeCheck": {
+          "enum": [
+            "NONE",
+            "SAME_AS_READ",
+            "CUSTOM"
+          ]
+        },
+        "writePredicate": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ManifestV2_tool": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/ManifestV2_resource"
+        }
+      ],
+      "properties": {
+        "tool": {
+          "type": "object",
+          "description": "The tool (name, description, toolConfig {toolType, config}, arguments). Omit toolConfig.config.script when source is given.",
+          "additionalProperties": true
+        },
+        "source": {
+          "type": "object",
+          "description": "AutessaScript source by content hash (tools/x.as); inlined as the script at deploy.",
+          "required": [
+            "hash"
+          ],
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "hash": {
+              "$ref": "#/$defs/ManifestV2_sha256"
+            }
+          },
+          "additionalProperties": false
+        },
+        "connectorRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ManifestV2_logicalId"
+          }
+        }
+      }
+    },
+    "ManifestV2_type": {
+      "type": "object",
+      "required": [
+        "logicalId"
+      ],
+      "description": "A shared AutessaScript type (types/x.as), kept in the company's script library under its name.",
+      "properties": {
+        "logicalId": {
+          "$ref": "#/$defs/ManifestV2_logicalId"
+        },
+        "name": {
+          "type": "string",
+          "description": "Library name; default the logicalId."
+        },
+        "description": {
+          "type": "string"
+        },
+        "source": {
+          "description": "The .as source by content hash (or its project path, which `build` turns into {path, hash}).",
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "object",
+              "required": [
+                "hash"
+              ],
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "hash": {
+                  "$ref": "#/$defs/ManifestV2_sha256"
+                }
+              },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "sourceHash": {
+          "$ref": "#/$defs/ManifestV2_sha256"
+        },
+        "script": {
+          "type": "string",
+          "description": "Inline source, instead of source."
+        }
+      },
+      "additionalProperties": false
+    },
+    "ManifestV2_variable": {
+      "type": "object",
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "defaultValue": {
+          "type": "string"
+        },
+        "required": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

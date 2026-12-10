@@ -1,0 +1,2 @@
+# The CDK's local runner is copied byte for byte from autessa-js; PROVENANCE.json records its sha256.
+packages/autessa-cdk/src/autessa/cdk/_harness/** -text

@@ -1,0 +1,14 @@
+{
+  "source": "https://github.com/Autessa-Inc/autessa-js",
+  "commit": "c4d260eedbf28a70807cccfa7fbd2d5e5f9cdb52",
+  "built_with": "npm run build -w @autessa/cdk",
+  "copied_with": "node scripts/vendor-harness.mjs",
+  "files": {
+    "harness-runner.cjs": {
+      "sha256": "f1472e4260a23693f6584a585e683ad7f7b89f7fc312277284d669d6b2df8f3e"
+    },
+    "app-kit.json": {
+      "sha256": "dd9e53ec610249ce9d4577131dab5c6287d49825f39d41990678147df5f136f8"
+    }
+  }
+}

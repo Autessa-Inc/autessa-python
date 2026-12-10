@@ -1,0 +1,32 @@
+# autessa-python
+
+> Autessa for Python: one small package per feature, the all-in-one autessa-sdk, and the Autessa CDK (autessa-cdk).
+
+Status: private preview. Not on a package registry yet.
+
+- Install and quickstart: README.md
+- Docs: https://docs.autessa.com
+- Docs for LLMs: https://docs.autessa.com/llms.txt
+- Get an API key: https://builder.autessa.com/get-api-key
+- Your credits and limits (Usage & limits): https://builder.autessa.com/company/usage
+
+## Packages
+- packages/autessa-firewall/README.md
+- packages/autessa-redact/README.md
+- packages/autessa-rag/README.md
+- packages/autessa-messaging/README.md
+- packages/autessa-phone/README.md
+- packages/autessa-evals/README.md
+- packages/autessa-approvals/README.md
+- packages/autessa-cards/README.md
+- packages/autessa-agents/README.md
+- packages/autessa-synth/README.md
+- packages/autessa-sdk/README.md
+- packages/autessa-cdk/README.md
+- docs/cdk-reference.md
+- packages/autessa-core/README.md
+
+## Conventions
+- Key: the AUTESSA_API_KEY environment variable (the CDK uses deploy keys). Which key for which package: README.md#keys.
+- Server: https://api.autessa.com, or AUTESSA_BASE_URL.
+- A new account has no firewall policy, so the firewall reports (FLAG) and stops nothing until a policy is set to Enforce.

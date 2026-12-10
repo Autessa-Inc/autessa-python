@@ -1,0 +1,507 @@
+# Copyright 2026 Autessa, Inc.
+# SPDX-License-Identifier: Apache-2.0
+"""Turn a project into a Manifest v2 (``.autessa/manifest.json``) plus its files."""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import re
+import runpy
+import shutil
+import subprocess
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from importlib import resources
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from .constructs import Project
+from .wire import to_server_manifest
+
+__all__ = [
+    "BuildError",
+    "BuildResult",
+    "load_project",
+    "build",
+    "write_build_output",
+    "validate_manifest",
+    "resolve_variables",
+    "manifest_schema",
+    "sha256",
+    "manifest_bytes",
+    "normalize_placeholders",
+    "references_in",
+    "MANIFEST_INLINE_LIMIT",
+    "manifest_hash",
+    "CONFIG_FILES",
+]
+
+CONFIG_FILES = ("autessa.config.py", "autessa.yaml", "autessa.yml")
+#: Manifests up to this size go inline in preview and apply; bigger ones are uploaded as
+#: manifest.json and sent by ``manifestHash`` instead.
+MANIFEST_INLINE_LIMIT = 4 * 1024 * 1024
+OUT_DIR = ".autessa"
+SKIP_DIRS = {"node_modules", ".git", ".autessa", "__pycache__", ".venv"}
+_PLACEHOLDER = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
+#: Older placeholder spellings, rewritten to ``{{name}}`` at build.
+_LEGACY_PLACEHOLDERS = (
+    re.compile(r"\{\{\s*var\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}"),
+    re.compile(r"\$\{\s*var\.([A-Za-z_][A-Za-z0-9_]*)\s*\}"),
+)
+
+
+def normalize_placeholders(node: Any) -> Any:
+    """Rewrite ``{{var.name}}`` and ``${var.name}`` to ``{{name}}``, the one form the server fills in."""
+    if isinstance(node, str):
+        for pattern in _LEGACY_PLACEHOLDERS:
+            node = pattern.sub(lambda m: "{{" + m.group(1) + "}}", node)
+        return node
+    if isinstance(node, list):
+        return [normalize_placeholders(v) for v in node]
+    if isinstance(node, dict):
+        return {k: normalize_placeholders(v) for k, v in node.items()}
+    return node
+
+#: Reference fields that must name another resource's logical id.
+_REF_FIELDS = (
+    "toolRefs",
+    "boundTools",
+    "verifierToolId",
+    "agentRefs",
+    "tableRefs",
+    "connectorRefs",
+    "triggerRefs",
+    "mcpServerRef",
+    "autessaDbTableRef",
+    "firewallPolicyRef",
+    "tableRef",
+    "targetRef",
+    "authSecretRef",
+    "agentRef",
+)
+
+
+#: What a project can name with ``{{ref:...}}``.
+_REFERABLE_KINDS = ("tables", "tools", "agents", "managers", "scheduledEvents", "webhooks", "mcpServers", "externalConnectors")
+_REF_TOKEN = re.compile(r"\{\{\s*ref:([A-Za-z][A-Za-z0-9_.-]*)\s*\}\}")
+
+
+def references_in(text: str) -> list[str]:
+    """The logical ids a text's ``{{ref:...}}`` tokens name, each once, in order."""
+    return list(dict.fromkeys(_REF_TOKEN.findall(text)))
+
+
+class BuildError(ValueError):
+    """The project could not be turned into a manifest. The message says why."""
+
+
+DEFAULT_APP_ENTRY = "index.html"
+_ALL_TABLES = "TABLE"
+
+
+def _check_references(manifest: Mapping[str, Any], files: Mapping[str, tuple[str, bytes]]) -> None:
+    """Refuse a ``{{ref:...}}`` that names nothing in the project, in a tool (settings and source) or an
+    app's files, at build, before anything is sent."""
+    resources = manifest.get("resources") or {}
+    apps = manifest.get("apps") or []
+    known = {r.get("logicalId") for kind in _REFERABLE_KINDS for r in resources.get(kind) or []}
+    known |= {a.get("logicalId") for a in apps}
+
+    def text_of(digest: Any) -> str:
+        # latin-1: the tokens are ASCII, and an app's binary files must not fail to decode.
+        return files[digest][1].decode("latin-1") if digest in files else ""
+
+    problems: list[str] = []
+
+    def check(where: str, text: str) -> None:
+        for name in references_in(text):
+            if name not in known:
+                problems.append(
+                    f"{where} names {{{{ref:{name}}}}}, which is not a project table, tool, agent, manager, "
+                    "schedule, webhook, MCP server or app."
+                )
+
+    for tool in resources.get("tools") or []:
+        where = f'Tool "{tool.get("logicalId")}"'
+        check(where, json.dumps(tool))
+        source = tool.get("source")
+        check(where, text_of(source.get("hash") if isinstance(source, Mapping) else tool.get("sourceHash")))
+    for app in apps:
+        for f in app.get("files") or []:
+            check(f'App "{app.get("logicalId")}", file {f.get("path")},', text_of(f.get("hash")))
+    if problems:
+        raise BuildError(" ".join(problems))
+
+
+def _squash(logical_id: str) -> str:
+    """Case, dashes and underscores don't matter when a permission names a table."""
+    return logical_id.replace("-", "").replace("_", "").upper()
+
+
+def _check_role_permissions(manifest: Mapping[str, Any]) -> None:
+    """Refuse a role's permission strings here, the way the deploy API would, so it isn't a 400 at deploy."""
+    tables = {_squash(t["logicalId"]): t for t in (manifest.get("resources") or {}).get("tables") or [] if "logicalId" in t}
+    for role in (manifest.get("permissions") or {}).get("roles") or []:
+        policies = {p.get("table") for p in role.get("tablePolicies") or []}
+        for raw in role.get("permissions") or []:
+            permission = str(raw).strip().upper()
+            suffix = "_WRITE" if permission.endswith("_WRITE") else "_READ" if permission.endswith("_READ") else None
+            table = permission[: -len(suffix)] if suffix else ""
+            if not suffix or (table != _ALL_TABLES and _squash(table) not in tables):
+                raise BuildError(
+                    f'Role {role.get("logicalId")}: permission "{raw}" must be <table>_READ or <table>_WRITE, '
+                    "where <table> is a table in this project, or TABLE for all of them."
+                )
+            if suffix == "_READ":  # a read-only policy names every column
+                for t in tables.values() if table == _ALL_TABLES else [tables[_squash(table)]]:
+                    if t["logicalId"] not in policies and not (t.get("schema") or {}).get("columnDefinitions"):
+                        raise BuildError(
+                            f'Role {role.get("logicalId")}: table "{t["logicalId"]}" lists no columns, so it can\'t be '
+                            "made read-only. Write out its table policy."
+                        )
+
+
+@dataclass
+class BuildResult:
+    """A built project: the manifest and the files it points to."""
+
+    manifest: dict[str, Any]
+    #: content hash ("sha256:<hex>") -> (project-relative path, bytes)
+    files: dict[str, tuple[str, bytes]] = field(default_factory=dict)
+    #: Settings in the project that the deploy API does not take (they are left out).
+    warnings: list[str] = field(default_factory=list)
+
+    @property
+    def hashes(self) -> list[str]:
+        return sorted(self.files)
+
+
+def sha256(data: bytes) -> str:
+    """The content hash used for build files: ``sha256:<hex>``."""
+    return "sha256:" + hashlib.sha256(data).hexdigest()
+
+
+def manifest_bytes(manifest: Mapping[str, Any]) -> bytes:
+    """The manifest as it is uploaded and hashed: sorted keys, no extra spaces, UTF-8."""
+    return json.dumps(manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+def manifest_hash(manifest: Mapping[str, Any]) -> str:
+    """The manifest's content hash, ``sha256:<hex>`` (sent as ``manifestHash``)."""
+    return sha256(manifest_bytes(manifest))
+
+
+def manifest_schema() -> dict[str, Any]:
+    """The Manifest v2 JSON Schema bundled with this package."""
+    text = resources.files("autessa.cdk").joinpath("schema/manifest_v2.schema.json").read_text(encoding="utf-8")
+    return json.loads(text)
+
+
+def validate_manifest(manifest: Mapping[str, Any], schema: Mapping[str, Any] | None = None) -> None:
+    """Check a manifest against the Manifest v2 schema. Raises :class:`BuildError` listing every problem."""
+    import jsonschema
+
+    validator = jsonschema.Draft202012Validator(schema or manifest_schema())
+    errors = sorted(validator.iter_errors(manifest), key=lambda e: list(e.absolute_path))
+    if errors:
+        lines = []
+        for err in errors[:20]:
+            where = "/".join(str(p) for p in err.absolute_path) or "(top)"
+            lines.append(f"  {where}: {err.message}")
+        more = f"\n  ...and {len(errors) - 20} more" if len(errors) > 20 else ""
+        raise BuildError("The manifest does not match the Manifest v2 schema:\n" + "\n".join(lines) + more)
+
+
+def load_project(root: Path) -> tuple[dict[str, Any], str]:
+    """Load the project in ``root`` and return (manifest fragment, config file name).
+
+    ``autessa.config.py`` must create a :class:`Project` (named ``project`` or
+    ``app``, or the only one it makes). ``autessa.yaml`` holds the same
+    shape as the manifest: ``metadata``, ``resources``, ``permissions``,
+    ``firewallPolicies`` and ``variables``.
+    """
+    for name in CONFIG_FILES:
+        path = root / name
+        if not path.exists():
+            continue
+        if name.endswith(".py"):
+            namespace = runpy.run_path(str(path), run_name="autessa_config")
+            project = namespace.get("project") or namespace.get("app")
+            if not isinstance(project, Project):
+                found = [v for v in namespace.values() if isinstance(v, Project)]
+                if len(found) != 1:
+                    raise BuildError(f"{name} must create one Project (call it `project`).")
+                project = found[0]
+            return project.to_fragment(), name
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        if not isinstance(data, dict):
+            raise BuildError(f"{name} must be a mapping.")
+        if "project" in data and "metadata" not in data:
+            data["metadata"] = {"name": data.pop("project")}
+        return data, name
+    raise BuildError(f"No project found in {root}. Add autessa.config.py or autessa.yaml.")
+
+
+def _all_logical_ids(frag: Mapping[str, Any]) -> dict[str, str]:
+    ids: dict[str, str] = {}
+
+    def add(kind: str, items: Any) -> None:
+        for item in items or []:
+            lid = item.get("logicalId")
+            if not lid:
+                raise BuildError(f"A {kind} entry has no logicalId.")
+            if lid in ids:
+                raise BuildError(f"The logical id {lid!r} is used twice ({ids[lid]} and {kind}).")
+            ids[lid] = kind
+
+    for kind, items in (frag.get("resources") or {}).items():
+        add(kind, items)
+    for kind, items in (frag.get("permissions") or {}).items():
+        # Server-shaped grants and row-level security entries have no logicalId.
+        add(kind, [i for i in items or [] if kind == "roles" or "logicalId" in i])
+    add("firewallPolicies", frag.get("firewallPolicies"))
+    add("apps", frag.get("apps"))
+    return ids
+
+
+def _check_refs(frag: Mapping[str, Any], ids: Mapping[str, str]) -> None:
+    problems: list[str] = []
+
+    def walk(node: Any, owner: str) -> None:
+        if isinstance(node, dict):
+            owner = node.get("logicalId", owner)
+            for key, value in node.items():
+                if key in _REF_FIELDS:
+                    refs = value if isinstance(value, list) else [value]
+                    for ref in refs:
+                        if isinstance(ref, str) and ref and not _PLACEHOLDER.search(ref) and ref not in ids:
+                            problems.append(f"{owner}.{key} points to {ref!r}, which is not in the project")
+                else:
+                    walk(value, owner)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value, owner)
+
+    walk(frag.get("resources"), "")
+    for key in (frag.get("resources") or {}).get("appKeys") or []:
+        for scope in key.get("scopes") or []:
+            if scope.get("ref") not in ids:
+                problems.append(f"{key['logicalId']}.scopes points to {scope.get('ref')!r}, which is not in the project")
+    walk(frag.get("firewallPolicies"), "")
+    perms = frag.get("permissions") or {}
+    walk(perms.get("rowLevelSecurity"), "")
+    for grant in perms.get("grants") or []:
+        res = grant.get("resource")
+        if res and res not in ids:
+            problems.append(f"{grant.get('logicalId')}.resource points to {res!r}, which is not in the project")
+    for scope in perms.get("apiKeyScopes") or []:
+        for g in scope.get("grants") or []:
+            if g.get("resource") not in ids:
+                problems.append(f"{scope.get('logicalId')} grants {g.get('resource')!r}, which is not in the project")
+    for rls in perms.get("rowLevelSecurity") or []:
+        for role in (rls.get("roles") or []) + ([rls["role"]] if rls.get("role") else []):
+            if role not in ids:
+                problems.append(f"{rls.get('logicalId')}.roles points to {role!r}, which is not in the project")
+    if problems:
+        raise BuildError("Some references are broken:\n  " + "\n  ".join(problems))
+
+
+def _app_sources(root: Path, app: Mapping[str, Any], run_build: bool) -> list[tuple[str, bytes]]:
+    """The app's source files, as ``autessa app push`` sends them: (app-relative path, bytes).
+
+    Autessa builds the app itself, so the sources are sent, not a build. ``build_command``
+    still runs first when it is set (for example to generate files), and its ``out_dir`` is
+    left out.
+    """
+    folder = (root / app["dir"]).resolve()
+    if not folder.is_dir():
+        raise BuildError(f"App {app['logicalId']}: folder {app['dir']} does not exist.")
+    command = app.get("buildCommand")
+    if command and run_build:
+        result = subprocess.run(command, cwd=folder, shell=True)
+        if result.returncode != 0:
+            raise BuildError(f"App {app['logicalId']}: `{command}` failed (exit {result.returncode}).")
+    skip = set(SKIP_DIRS)
+    if app.get("outDir"):
+        skip.add(Path(app["outDir"]).parts[0])
+    out = []
+    for path in sorted(folder.rglob("*")):
+        rel = path.relative_to(folder)
+        if any(part in skip for part in rel.parts) or not path.is_file():
+            continue
+        out.append((rel.as_posix(), path.read_bytes()))
+    if not out:
+        raise BuildError(f"App {app['logicalId']}: folder {app['dir']} has no files.")
+    return out
+
+
+_GRANT_KINDS = {"tools": "tools", "agents": "agents", "managers": "managers", "tables": "tables"}
+
+
+def _app_grants(app: Mapping[str, Any], ids: Mapping[str, str]) -> dict[str, Any] | None:
+    """Check an app's ``grants``: every name is a project resource of that kind, and the app is not
+    COMPANY_MEMBERS (those apps act as each viewer, so grants don't apply)."""
+    grants = app.get("grants")
+    if grants is None:
+        return None
+    lid = app.get("logicalId")
+    if not isinstance(grants, Mapping):
+        raise BuildError(f"App {lid}: grants must be a mapping of tools, agents, managers and tables.")
+    mode = str((app.get("auth") or {}).get("mode") or "").upper()
+    if mode == "COMPANY_MEMBERS":
+        raise BuildError(f"App {lid}: grants don't apply to a COMPANY_MEMBERS app, which acts as each viewer.")
+    problems: list[str] = []
+    for key in grants:
+        if key not in _GRANT_KINDS:
+            problems.append(f"grants has an unknown kind {key!r}")
+
+    def check(kind: str, name: Any) -> None:
+        if not isinstance(name, str) or ids.get(name) != _GRANT_KINDS[kind]:
+            problems.append(f"grants {kind} names {name!r}, which is not a {kind[:-1]} in the project")
+
+    for kind in ("tools", "agents", "managers"):
+        for name in grants.get(kind) or []:
+            check(kind, name)
+    for entry in grants.get("tables") or []:
+        check("tables", entry.get("table") if isinstance(entry, Mapping) else entry)
+    if problems:
+        raise BuildError(f"App {lid}: " + "; ".join(problems) + ".")
+    return dict(grants)
+
+
+def build(root: Path | str = ".", *, skip_build: bool = False, fragment: Mapping[str, Any] | None = None) -> BuildResult:
+    """Build the manifest for the project in ``root`` (without writing anything).
+
+    Args:
+        skip_build: Don't run the apps' ``build_command`` (use what is already built).
+        fragment: Use this manifest fragment instead of loading the project.
+    """
+    root = Path(root).resolve()
+    if fragment is None:
+        fragment, _ = load_project(root)
+    frag = normalize_placeholders(copy.deepcopy(dict(fragment)))
+    resources_ = frag.setdefault("resources", {})
+    ids = _all_logical_ids(frag)
+    _check_refs(frag, ids)
+
+    files: dict[str, tuple[str, bytes]] = {}
+
+    def add_file(rel: str, data: bytes) -> str:
+        digest = sha256(data)
+        files[digest] = (rel, data)
+        return digest
+
+    for kind in ("tools", "types"):
+        for item in resources_.get(kind) or []:
+            src = item.get("source")
+            if isinstance(src, Mapping):  # already {path, hash}: hash the file on disk again
+                src = src.get("path")
+            if not src:
+                continue
+            path = (root / src).resolve()
+            if not path.is_file():
+                raise BuildError(f"{item['logicalId']}: source file {src} does not exist.")
+            item["sourceHash"] = add_file(Path(src).as_posix(), path.read_bytes())
+
+    app_warnings: list[str] = []
+    apps: list[dict[str, Any]] = [dict(a) for a in frag.get("apps") or [] if "dir" not in a]
+    for app in apps:
+        _app_grants(app, ids)
+    for app in list(resources_.get("customApps") or []) + [a for a in frag.get("apps") or [] if "dir" in a]:
+        app_files = []
+        for rel, data in _app_sources(root, app, not skip_build):
+            digest = add_file(f"{Path(app['dir']).as_posix().rstrip('/')}/{rel}", data)
+            app_files.append({"path": rel, "hash": digest, "size": len(data)})
+        spec: dict[str, Any] = {"logicalId": app["logicalId"], "name": app.get("name") or app["logicalId"]}
+        if app.get("description"):
+            spec["description"] = app["description"]
+        spec.update(files=app_files, publish=app.get("publish", True),
+                    deleteMissingFiles=app.get("deleteMissingFiles", True))
+        entry = app.get("entry")
+        if entry not in (None, DEFAULT_APP_ENTRY):
+            if not any(f["path"] == entry for f in app_files):
+                raise BuildError(f"App {app['logicalId']}: entry {entry!r} is not one of its files.")
+            spec["entry"] = entry
+        for key in ("customDomain", "auth"):
+            if app.get(key):
+                spec[key] = app[key]
+        grants = _app_grants(app, ids)
+        if grants is not None:
+            spec["grants"] = grants
+        apps.append(spec)
+
+    by_path = {rel: digest for digest, (rel, _data) in files.items()}
+    file_refs = [
+        {"path": rel, "hash": digest, "size": len(data)}
+        for digest, (rel, data) in sorted(files.items(), key=lambda kv: kv[1][0])
+    ]
+    manifest, warnings = to_server_manifest(
+        frag, files=file_refs, apps=apps, source_hash=lambda p: by_path.get(Path(p).as_posix())
+    )
+    _check_role_permissions(manifest)
+    _check_references(manifest, files)
+    validate_manifest(manifest)
+    return BuildResult(manifest=manifest, files=files, warnings=app_warnings + warnings)
+
+
+def write_build_output(result: BuildResult, root: Path | str = ".") -> Path:
+    """Write ``.autessa/manifest.json`` and ``.autessa/files/`` and return the manifest path."""
+    out = Path(root).resolve() / OUT_DIR
+    files_dir = out / "files"
+    if files_dir.exists():
+        shutil.rmtree(files_dir)
+    files_dir.mkdir(parents=True, exist_ok=True)
+    for _digest, (rel, data) in result.files.items():
+        dest = files_dir / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(data)
+    manifest_path = out / "manifest.json"
+    manifest_path.write_text(json.dumps(result.manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    gitignore = out / ".gitignore"
+    if not gitignore.exists():
+        gitignore.write_text("*\n", encoding="utf-8")
+    return manifest_path
+
+
+def resolve_variables(manifest: Mapping[str, Any], values: Mapping[str, Any]) -> dict[str, Any]:
+    """Fill ``{{name}}`` placeholders with a stage's values, to see locally what the server will apply.
+
+    ``diff`` and ``deploy`` do not use this to send: they send the stage's variables and
+    the server fills them in. They call it only to report a missing required variable early.
+
+    A string that is only a placeholder takes the value's own type (a number
+    stays a number). Placeholders for names that are neither declared nor
+    given are left as they are. Raises :class:`BuildError` when a required
+    variable has no value.
+    """
+    raw = manifest.get("variables") or {}
+    declared = dict(raw) if isinstance(raw, Mapping) else {v["name"]: v for v in raw}
+    merged: dict[str, Any] = {}
+    for name, var in declared.items():
+        var = var or {}
+        if "defaultValue" in var or "default" in var:
+            merged[name] = var.get("defaultValue", var.get("default"))
+    merged.update(values)
+    missing = [n for n, v in declared.items() if (v or {}).get("required") and merged.get(n) is None]
+    if missing:
+        raise BuildError(f"No value for required variable(s): {', '.join(sorted(missing))}. Set them in the stage.")
+
+    def fill(node: Any) -> Any:
+        if isinstance(node, str):
+            whole = _PLACEHOLDER.fullmatch(node.strip())
+            if whole and whole.group(1) in merged:
+                return merged[whole.group(1)]
+            return _PLACEHOLDER.sub(
+                lambda m: str(merged[m.group(1)]) if m.group(1) in merged else m.group(0), node
+            )
+        if isinstance(node, list):
+            return [fill(v) for v in node]
+        if isinstance(node, dict):
+            return {k: (v if k == "variables" else fill(v)) for k, v in node.items()}
+        return node
+
+    return fill(dict(manifest))

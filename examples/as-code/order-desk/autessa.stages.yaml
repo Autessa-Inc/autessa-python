@@ -1,0 +1,18 @@
+# Where this project deploys. Each stage is one tenant. Deploy keys come from
+# the environment variable named in deployKeyEnv, never from this file.
+stages:
+  - name: dev
+    tenant: DEV_TENANT_ID
+    deployKeyEnv: AUTESSA_DEPLOY_KEY_DEV
+    variables: { model: "small", greeting: "Hi from dev!" }
+    allowPhonePurchase: true        # dev may buy a number (deploy still needs --allow-purchase)
+  - name: prod
+    tenant: PROD_TENANT_ID
+    deployKeyEnv: AUTESSA_DEPLOY_KEY_PROD
+    variables: { model: "large" }
+    permissions: { drift: report }
+    allowPhonePurchase: false       # prod binds an existing number only
+fanout:
+  - name: customers
+    tenants: [TENANT_A, TENANT_B]
+    deployKeyEnv: AUTESSA_DEPLOY_KEY_FANOUT_{TENANT}
