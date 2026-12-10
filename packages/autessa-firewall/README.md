@@ -3,7 +3,7 @@
 Check what goes in and out of your AI agent, with the Autessa AI Application Firewall.
 It catches prompt injection, data leaks, risky tool calls, poisoned tool definitions and cloned voices.
 
-> Private preview. Not yet released.
+> Early release (0.x): APIs may change before 1.0.
 
 ## Quickstart
 

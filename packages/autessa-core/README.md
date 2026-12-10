@@ -3,7 +3,7 @@
 The shared client behind every Autessa Python package: the key, retries, errors, pages, webhooks
 and typed models. Feature packages install it for you.
 
-> Private preview. Not yet released.
+> Early release (0.x): APIs may change before 1.0.
 
 ## Quickstart
 

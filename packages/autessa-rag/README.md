@@ -2,7 +2,7 @@
 
 Search your Autessa tables and Drive files, to give your agent the right facts.
 
-> Private preview. Not yet released.
+> Early release (0.x): APIs may change before 1.0.
 
 ## Quickstart
 

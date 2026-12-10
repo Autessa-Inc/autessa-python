@@ -3,7 +3,7 @@
 Remove card numbers, SSNs, bank details and health data from call recordings, with Autessa SecurePass.
 SecurePass always redacts the **whole** recording, in the audio and the transcript.
 
-> Private preview. Not yet released.
+> Early release (0.x): APIs may change before 1.0.
 
 ## Quickstart
 

@@ -11,7 +11,7 @@ print(first.reply)
 print(agents.send(first.conversation_id, "When will it arrive?").reply)
 ```
 
-> Private preview. Not yet released.
+> Early release (0.x): APIs may change before 1.0.
 
 ## Quickstart
 

@@ -3,7 +3,7 @@
 Give an Autessa agent, or your own agent, a phone number. Autessa handles the phone line and the
 voice; your agent can be the brain.
 
-> Private preview. Not yet released.
+> Early release (0.x): APIs may change before 1.0.
 
 ## Quickstart
 
