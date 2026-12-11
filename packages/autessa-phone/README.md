@@ -13,8 +13,6 @@ voice; your agent can be the brain.
    pip install autessa-phone
    ```
 
-   Not on PyPI yet: until release, [install from GitHub](../../README.md#install-before-release).
-
 2. **Set your key.** A developer key from [Get a free API key](https://builder.autessa.com/get-api-key) works when a company admin made it (you are one in the company you get when you sign up). Otherwise use an API key from Settings → API keys with the Phone numbers permission ([which key for which package](../../README.md#keys)).
 
    ```bash

@@ -12,8 +12,6 @@ Ask a person to approve an agent's action, then wait for their answer.
    pip install autessa-approvals
    ```
 
-   Not on PyPI yet: until release, [install from GitHub](../../README.md#install-before-release).
-
 2. **Set your key.** A developer key from [Get a free API key](https://builder.autessa.com/get-api-key) works ([which key for which package](../../README.md#keys)).
 
    ```bash
