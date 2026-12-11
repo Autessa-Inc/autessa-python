@@ -18,8 +18,6 @@ Stop clicking the same tenant together by hand in every environment. The Autessa
    pip install autessa-cdk
    ```
 
-   Not on PyPI yet: until release, [install from GitHub](../../README.md#install-before-release) (`autessa-core`, `autessa-agents`, then `autessa-cdk`).
-
 2. **Set your deploy key**
 
    ```bash

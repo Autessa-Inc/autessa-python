@@ -12,8 +12,6 @@ Every Autessa feature in one install, for developers who want more than one: the
    pip install autessa-sdk
    ```
 
-   Not on PyPI yet: until release, [install from GitHub](../../README.md#install-before-release) (`autessa-core`, every feature package, then `autessa-sdk`).
-
 2. **Set your key.** Each feature takes the key the [Keys table](../../README.md#keys) names for it; a developer key from [Get a free API key](https://builder.autessa.com/get-api-key) covers the firewall, SecurePass, evals, synthetic data, messaging, approvals, RAG, agents and (made by a company admin) phone. Agent Cards takes an API key with "Pay with Agent Cards".
 
    ```bash

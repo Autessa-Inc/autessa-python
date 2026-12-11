@@ -2,7 +2,7 @@
 
 Add guardrails, redaction, retrieval, phone lines and evals to your AI agent, or define a whole Autessa tenant in code. For Python developers: install one feature package, the all-in-one `autessa-sdk`, or the Autessa CDK.
 
-> Early release (0.x): APIs may change before 1.0. Not on PyPI yet: [install from GitHub](#install-before-release).
+> Early release (0.x): APIs may change before 1.0.
 
 **Docs:** https://docs.autessa.com | **Get an API key:** https://builder.autessa.com/get-api-key | See your credits and limits in [Usage & limits](https://builder.autessa.com/company/usage).
 
@@ -14,8 +14,6 @@ Add guardrails, redaction, retrieval, phone lines and evals to your AI agent, or
    pip install autessa-firewall      # one feature
    pip install autessa-sdk           # or every feature
    ```
-
-   Not on PyPI yet: until release, [install from GitHub](#install-before-release).
 
 2. **Set your key.** A developer key from [Get a free API key](https://builder.autessa.com/get-api-key) works for the firewall. See [Keys](#keys) for the others.
 
@@ -51,28 +49,6 @@ Add guardrails, redaction, retrieval, phone lines and evals to your AI agent, or
    A new account has no enforcing firewall policy yet, so the firewall reports what it found (`FLAG`) and
    stops nothing. Set the policy to Enforce and add a rule in AI Application Firewall to block; `result.stops`
    is then true.
-
-## Install before release
-
-Nothing is on PyPI yet, so install from GitHub. The repos are private for now, so you need read access: sign in first with `gh auth login`, then `gh auth setup-git`. Install `autessa-core` first, then the packages you want:
-
-```bash
-REPO="git+https://github.com/Autessa-Inc/autessa-python"
-pip install "autessa-core @ $REPO#subdirectory=packages/autessa-core"
-pip install "autessa-firewall @ $REPO#subdirectory=packages/autessa-firewall"
-```
-
-On Windows (PowerShell):
-
-```powershell
-$REPO = "git+https://github.com/Autessa-Inc/autessa-python"
-pip install "autessa-core @ $REPO#subdirectory=packages/autessa-core"
-pip install "autessa-firewall @ $REPO#subdirectory=packages/autessa-firewall"
-```
-
-- Every feature package needs `autessa-core`.
-- `autessa-cdk` also needs `autessa-agents`: install `autessa-core`, `autessa-agents`, then `autessa-cdk`.
-- `autessa-sdk` needs every feature package: install `autessa-core`, each feature, then `autessa-sdk`.
 
 ## Keys
 
@@ -131,7 +107,7 @@ Each feature package works on its own and depends only on `autessa-core`. `autes
 ## Preview features
 
 A few calls are in preview, and their docstrings say **Preview**: the TOOL_DEFINITIONS firewall check and
-`profile`. They may change before release.
+`profile`. They may change before 1.0.
 
 ## Develop
 
