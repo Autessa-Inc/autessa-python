@@ -13,8 +13,6 @@ and typed models. Feature packages install it for you.
    pip install autessa-core
    ```
 
-   Not on PyPI yet: until release, [install from GitHub](../../README.md#install-before-release).
-
 2. **Set your key.** Which key depends on the feature you call: see [Keys](../../README.md#keys).
 
    ```bash

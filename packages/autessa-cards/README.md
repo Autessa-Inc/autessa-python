@@ -22,8 +22,6 @@ limits, your company's rules and (if you turn it on) an AI review, and answers:
    pip install "autessa-cards[playwright]"   # to fill checkout pages with Playwright
    ```
 
-   Not on PyPI yet: until release, [install from GitHub](../../README.md#install-before-release).
-
 2. **Set your key.** Use an API key with "Pay with Agent Cards". A company admin creates it in Settings →
    API keys, then picks that key on a card in Payments → Agent Cards ([which key for which package](../../README.md#keys)).
 

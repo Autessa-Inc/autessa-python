@@ -13,8 +13,6 @@ SecurePass always redacts the **whole** recording, in the audio and the transcri
    pip install autessa-redact
    ```
 
-   Not on PyPI yet: until release, [install from GitHub](../../README.md#install-before-release).
-
 2. **Set your key.** A developer key from [Get a free API key](https://builder.autessa.com/get-api-key) works ([which key for which package](../../README.md#keys)).
 
    ```bash
