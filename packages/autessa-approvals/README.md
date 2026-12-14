@@ -2,8 +2,6 @@
 
 Ask a person to approve an agent's action, then wait for their answer.
 
-> Early release (0.x): APIs may change before 1.0.
-
 ## Quickstart
 
 1. **Install:**

@@ -3,8 +3,6 @@
 Let your AI agent pay with Autessa Agent Cards: one-time purchases, subscriptions and bill pay from your
 company's prepaid balance, with a person's approval when your rules ask for one.
 
-> Early release (0.x): APIs may change before 1.0.
-
 The agent never holds a card up front. It asks to pay; Autessa checks the request against the card's
 limits, your company's rules and (if you turn it on) an AI review, and answers:
 

@@ -10,8 +10,6 @@ rows = synth.generate(description="Orders for a coffee shop", row_count=3).rows
 print(to_seed(rows, table="Orders"))
 ```
 
-> Early release (0.x): APIs may change before 1.0.
-
 ## Quickstart
 
 1. **Install:**

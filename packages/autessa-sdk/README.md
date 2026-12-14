@@ -2,8 +2,6 @@
 
 Every Autessa feature in one install, for developers who want more than one: the firewall, SecurePass redaction, RAG, messaging, phone, evals, approvals, Agent Cards, agents and synthetic data.
 
-> Early release (0.x): APIs may change before 1.0.
-
 ## Quickstart
 
 1. **Install**

@@ -2,8 +2,6 @@
 
 Send SMS and email from your company's Autessa numbers and addresses.
 
-> Early release (0.x): APIs may change before 1.0.
-
 ## Quickstart
 
 1. **Install:**

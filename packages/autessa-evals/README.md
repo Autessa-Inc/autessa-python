@@ -2,8 +2,6 @@
 
 Grade your agent's conversations, and attack-test your agent before you ship it.
 
-> Early release (0.x): APIs may change before 1.0.
-
 ## Quickstart
 
 1. **Install:**

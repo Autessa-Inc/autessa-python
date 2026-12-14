@@ -3,8 +3,6 @@
 Check what goes in and out of your AI agent, with the Autessa AI Application Firewall.
 It catches prompt injection, data leaks, risky tool calls, poisoned tool definitions and cloned voices.
 
-> Early release (0.x): APIs may change before 1.0.
-
 ## Quickstart
 
 1. **Install:**
@@ -56,7 +54,7 @@ Check each point of a turn. Use the same `session_id` for the whole conversation
 | Call | When |
 |---|---|
 | `check_input(session_id, text)` | The user said something. |
-| `check_tool_definitions(session_id, tools)` | Your agent got its tools (at start-up, or when an MCP server lists tools). **Preview.** |
+| `check_tool_definitions(session_id, tools)` | Your agent got its tools (at start-up, or when an MCP server lists tools). |
 | `check_tool_call(session_id, tool_name, args)` | The model wants to call a tool. |
 | `check_tool_result(session_id, tool_name, result)` | A tool returned data. |
 | `check_output(session_id, text)` | Your agent is about to reply. |

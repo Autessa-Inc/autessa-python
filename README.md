@@ -1,8 +1,8 @@
 # autessa-python
 
-Add guardrails, redaction, retrieval, phone lines and evals to your AI agent, or define a whole Autessa tenant in code. For Python developers: install one feature package, the all-in-one `autessa-sdk`, or the Autessa CDK.
+The official Python SDK for Autessa, the enterprise platform for building, securing and running AI agents in production. Add an AI firewall, PII redaction, retrieval, phone lines, approvals and evals to any agent, or define your whole Autessa tenant as code with the Autessa CDK. Each package is a client for the Autessa platform: install one feature, or the all-in-one `autessa-sdk`, and connect it with an Autessa API key.
 
-> Early release (0.x): APIs may change before 1.0.
+**Infrastructure as code:** the [Autessa CDK](packages/autessa-cdk/README.md) defines your tables, tools, agents, apps and permissions in Python, then previews and deploys them to every environment from CI. `pip install autessa-cdk`.
 
 **Docs:** https://docs.autessa.com | **Get an API key:** https://builder.autessa.com/get-api-key | See your credits and limits in [Usage & limits](https://builder.autessa.com/company/usage).
 
@@ -104,10 +104,6 @@ Each feature package works on its own and depends only on `autessa-core`. `autes
 - **Webhooks:** `autessa.core.verify_webhook(raw_body, signature, timestamp, secret)` checks a webhook is really from Autessa.
 - **One connection pool:** pass `client=AutessaClient()` to share it between features.
 
-## Preview features
-
-A few calls are in preview, and their docstrings say **Preview**: the TOOL_DEFINITIONS firewall check and
-`profile`. They may change before 1.0.
 
 ## Develop
 

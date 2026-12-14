@@ -2,8 +2,6 @@
 
 Search your Autessa tables and Drive files, to give your agent the right facts.
 
-> Early release (0.x): APIs may change before 1.0.
-
 ## Quickstart
 
 1. **Install:**
