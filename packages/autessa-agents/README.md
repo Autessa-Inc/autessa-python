@@ -1,5 +1,7 @@
 # autessa-agents
 
+Part of the official [Autessa Python SDK](https://github.com/Autessa-Inc/autessa-python) for the Autessa enterprise AI agent platform. Needs an Autessa API key: [get a free developer key](https://builder.autessa.com/get-api-key), or see [which key each package needs](https://github.com/Autessa-Inc/autessa-python#keys).
+
 Talk to the agents you deployed on Autessa: start a conversation, send messages, attach files.
 
 ```python
@@ -19,7 +21,7 @@ print(agents.send(first.conversation_id, "When will it arrive?").reply)
    pip install autessa-agents
    ```
 
-2. **Set your key.** A developer key from [Get a free API key](https://builder.autessa.com/get-api-key) works. It acts as you, so it reaches only the agents you can open ([which key for which package](../../README.md#keys)).
+2. **Set your key.** A developer key from [Get a free API key](https://builder.autessa.com/get-api-key) works. It acts as you, so it reaches only the agents you can open ([which key for which package](https://github.com/Autessa-Inc/autessa-python/blob/main/README.md#keys)).
 
    ```bash
    export AUTESSA_API_KEY="<keyId>:<secret>"

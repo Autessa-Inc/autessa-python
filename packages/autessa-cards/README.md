@@ -1,5 +1,7 @@
 # autessa-cards
 
+Part of the official [Autessa Python SDK](https://github.com/Autessa-Inc/autessa-python) for the Autessa enterprise AI agent platform. Needs an Autessa API key: [get a free developer key](https://builder.autessa.com/get-api-key), or see [which key each package needs](https://github.com/Autessa-Inc/autessa-python#keys).
+
 Let your AI agent pay with Autessa Agent Cards: one-time purchases, subscriptions and bill pay from your
 company's prepaid balance, with a person's approval when your rules ask for one.
 
@@ -21,7 +23,7 @@ limits, your company's rules and (if you turn it on) an AI review, and answers:
    ```
 
 2. **Set your key.** Use an API key with "Pay with Agent Cards". A company admin creates it in Settings →
-   API keys, then picks that key on a card in Payments → Agent Cards ([which key for which package](../../README.md#keys)).
+   API keys, then picks that key on a card in Payments → Agent Cards ([which key for which package](https://github.com/Autessa-Inc/autessa-python/blob/main/README.md#keys)).
 
    ```bash
    export AUTESSA_API_KEY="<keyId>:<secret>"

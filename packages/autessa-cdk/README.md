@@ -1,12 +1,14 @@
 # autessa-cdk
 
+The Autessa CDK for Python: infrastructure as code for Autessa. Part of the official [Autessa Python SDK](https://github.com/Autessa-Inc/autessa-python). `init`, `test` and `dev` run with no account; `diff` and `deploy` need a deploy key. The same CDK is available for TypeScript and Java (see below).
+
 Stop clicking the same tenant together by hand in every environment. The Autessa CDK is for teams who want their Autessa tables, AutessaScript tools, agents, React apps, phone numbers and permissions in a repo: define them in Python (or YAML), test them on your machine, preview every change, then deploy to one tenant or many.
 
 ## Before you start
 
 - Python 3.10 or later.
 - Node 18 or later on your PATH, for `test`, `chat` and `dev` (they run your tools locally through a bundled Node runner).
-- A deploy key for the tenant. A company admin creates it in Autessa under Settings → Deploy keys: "Preview changes" lets it run `diff`, and "Deploy" lets it run `deploy`. `chat --stage` needs "Chat with agents from your machine". `chat` on Autessa's models takes a developer key made by a company admin (the free key from [Get a free API key](https://builder.autessa.com/get-api-key), if you signed up yourself), an API key with "Run agents locally", or the deploy key with "Run agents locally". See [Keys](../../README.md#keys).
+- A deploy key for the tenant. A company admin creates it in Autessa under Settings → Deploy keys: "Preview changes" lets it run `diff`, and "Deploy" lets it run `deploy`. `chat --stage` needs "Chat with agents from your machine". `chat` on Autessa's models takes a developer key made by a company admin (the free key from [Get a free API key](https://builder.autessa.com/get-api-key), if you signed up yourself), an API key with "Run agents locally", or the deploy key with "Run agents locally". See [Keys](https://github.com/Autessa-Inc/autessa-python/blob/main/README.md#keys).
 
 ## Quickstart
 
@@ -101,7 +103,7 @@ Or start from a template: `autessa-cdk init agent order-desk`, then `cd order-de
 | `deployments --stage X` | Lists past deployments |
 | `pull --stage X` | Exports a tenant into project files |
 
-`autessa-cdk --help` lists every command and exit code, and `autessa-cdk <command> --help` every flag. Agents in code, local testing, constructs, stages, fanout, app grants and the rest are in the [CDK reference](../../docs/cdk-reference.md).
+`autessa-cdk --help` lists every command and exit code, and `autessa-cdk <command> --help` every flag. Agents in code, local testing, constructs, stages, fanout, app grants and the rest are in the [CDK reference](https://github.com/Autessa-Inc/autessa-python/blob/main/docs/cdk-reference.md).
 
 ## Use it from code
 
@@ -114,6 +116,52 @@ client.sync_files(result.files)
 preview = client.preview(result.manifest, "dev", variables={"greeting": "Hi from dev"})
 print(format_diff(preview, stage="dev"))
 ```
+
+## Run it in CI
+
+Preview on every pull request and deploy on merge, with a key that can only preview for pull requests:
+
+```yaml
+name: autessa
+on:
+  pull_request:
+  push:
+    branches: [main]
+jobs:
+  cdk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install autessa-cdk
+      - name: Preview
+        if: github.event_name == 'pull_request'
+        run: autessa-cdk diff --stage dev --fail-on-widen
+        env:
+          AUTESSA_DEPLOY_KEY_DEV: ${{ secrets.AUTESSA_PREVIEW_KEY_DEV }}   # "Preview changes" only
+      - name: Deploy
+        if: github.event_name == 'push'
+        run: autessa-cdk deploy --stage dev --yes
+        env:
+          AUTESSA_DEPLOY_KEY_DEV: ${{ secrets.AUTESSA_DEPLOY_KEY_DEV }}    # "Preview changes" and "Deploy"
+```
+
+The deploy step passes `--yes` because `deploy` asks for confirmation and, with no terminal in CI, refuses to run without it.
+
+`--fail-on-widen` fails the pull-request check when a change gives anyone more access, and `deploy` refuses such a change unless you add `--allow-widen`.
+
+## The Autessa CDK in every language
+
+| Language | Install | Preview, then deploy |
+|---|---|---|
+| Python | `pip install autessa-cdk` | `autessa-cdk diff --stage dev`, then `autessa-cdk deploy --stage dev` |
+| TypeScript | `npm install @autessa/cdk` | `npx autessa-cdk diff --stage dev`, then `npx autessa-cdk deploy --stage dev` |
+| Java (Maven) | `com.autessa:autessa-cdk` and the plugin `com.autessa:autessa-cdk-maven-plugin` | `mvn autessa-cdk:diff -Dautessa.stage=dev`, then `mvn autessa-cdk:deploy -Dautessa.stage=dev` |
+| Java (Gradle) | `id("com.autessa.cdk") version "0.1.0"` and `com.autessa:autessa-cdk` | `gradle autessaDiff -Pautessa.stage=dev`, then `gradle autessaDeploy -Pautessa.stage=dev` |
+
+Docs per language: [Python](https://github.com/Autessa-Inc/autessa-python/tree/main/packages/autessa-cdk), [TypeScript](https://github.com/Autessa-Inc/autessa-js/tree/main/packages/cdk), [Java](https://github.com/Autessa-Inc/autessa-java/tree/main/autessa-cdk). A complete project to start from: [autessa-cdk-sample](https://github.com/Autessa-Inc/autessa-cdk-sample). In CI: [autessa-deploy-action](https://github.com/Autessa-Inc/autessa-deploy-action) for TypeScript and Java projects; for Python, run the two commands above in your workflow.
 
 ## License
 

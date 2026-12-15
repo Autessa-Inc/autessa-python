@@ -1,5 +1,7 @@
 # autessa-sdk
 
+Part of the official [Autessa Python SDK](https://github.com/Autessa-Inc/autessa-python) for the Autessa enterprise AI agent platform. Needs an Autessa API key: [get a free developer key](https://builder.autessa.com/get-api-key), or see [which key each package needs](https://github.com/Autessa-Inc/autessa-python#keys).
+
 Every Autessa feature in one install, for developers who want more than one: the firewall, SecurePass redaction, RAG, messaging, phone, evals, approvals, Agent Cards, agents and synthetic data.
 
 ## Quickstart
@@ -10,7 +12,7 @@ Every Autessa feature in one install, for developers who want more than one: the
    pip install autessa-sdk
    ```
 
-2. **Set your key.** Each feature takes the key the [Keys table](../../README.md#keys) names for it; a developer key from [Get a free API key](https://builder.autessa.com/get-api-key) covers the firewall, SecurePass, evals, synthetic data, messaging, approvals, RAG, agents and (made by a company admin) phone. Agent Cards takes an API key with "Pay with Agent Cards".
+2. **Set your key.** Each feature takes the key the [Keys table](https://github.com/Autessa-Inc/autessa-python/blob/main/README.md#keys) names for it; a developer key from [Get a free API key](https://builder.autessa.com/get-api-key) covers the firewall, SecurePass, evals, synthetic data, messaging, approvals, RAG, agents and (made by a company admin) phone. Agent Cards takes an API key with "Pay with Agent Cards".
 
    ```bash
    export AUTESSA_API_KEY="<keyId>:<secret>"
@@ -52,7 +54,7 @@ The classes are the same objects as in the single-feature packages, so code writ
 
 ## Single-feature packages
 
-Install only what you use instead: [`autessa-firewall`](../autessa-firewall), [`autessa-redact`](../autessa-redact), [`autessa-rag`](../autessa-rag), [`autessa-messaging`](../autessa-messaging), [`autessa-phone`](../autessa-phone), [`autessa-evals`](../autessa-evals), [`autessa-approvals`](../autessa-approvals), [`autessa-cards`](../autessa-cards), [`autessa-agents`](../autessa-agents), [`autessa-synth`](../autessa-synth). To define and deploy a tenant in code, use the [Autessa CDK](../autessa-cdk).
+Install only what you use instead: [`autessa-firewall`](https://github.com/Autessa-Inc/autessa-python/tree/main/packages/autessa-firewall), [`autessa-redact`](https://github.com/Autessa-Inc/autessa-python/tree/main/packages/autessa-redact), [`autessa-rag`](https://github.com/Autessa-Inc/autessa-python/tree/main/packages/autessa-rag), [`autessa-messaging`](https://github.com/Autessa-Inc/autessa-python/tree/main/packages/autessa-messaging), [`autessa-phone`](https://github.com/Autessa-Inc/autessa-python/tree/main/packages/autessa-phone), [`autessa-evals`](https://github.com/Autessa-Inc/autessa-python/tree/main/packages/autessa-evals), [`autessa-approvals`](https://github.com/Autessa-Inc/autessa-python/tree/main/packages/autessa-approvals), [`autessa-cards`](https://github.com/Autessa-Inc/autessa-python/tree/main/packages/autessa-cards), [`autessa-agents`](https://github.com/Autessa-Inc/autessa-python/tree/main/packages/autessa-agents), [`autessa-synth`](https://github.com/Autessa-Inc/autessa-python/tree/main/packages/autessa-synth). To define and deploy a tenant in code, use the [Autessa CDK](https://github.com/Autessa-Inc/autessa-python/tree/main/packages/autessa-cdk).
 
 ## License
 

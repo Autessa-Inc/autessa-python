@@ -1,5 +1,7 @@
 # autessa-approvals
 
+Part of the official [Autessa Python SDK](https://github.com/Autessa-Inc/autessa-python) for the Autessa enterprise AI agent platform. Needs an Autessa API key: [get a free developer key](https://builder.autessa.com/get-api-key), or see [which key each package needs](https://github.com/Autessa-Inc/autessa-python#keys).
+
 Ask a person to approve an agent's action, then wait for their answer.
 
 ## Quickstart
@@ -10,7 +12,7 @@ Ask a person to approve an agent's action, then wait for their answer.
    pip install autessa-approvals
    ```
 
-2. **Set your key.** A developer key from [Get a free API key](https://builder.autessa.com/get-api-key) works ([which key for which package](../../README.md#keys)).
+2. **Set your key.** A developer key from [Get a free API key](https://builder.autessa.com/get-api-key) works ([which key for which package](https://github.com/Autessa-Inc/autessa-python/blob/main/README.md#keys)).
 
    ```bash
    export AUTESSA_API_KEY="<keyId>:<secret>"

@@ -1,5 +1,7 @@
 # autessa-core
 
+Part of the official [Autessa Python SDK](https://github.com/Autessa-Inc/autessa-python) for the Autessa enterprise AI agent platform. Needs an Autessa API key: [get a free developer key](https://builder.autessa.com/get-api-key), or see [which key each package needs](https://github.com/Autessa-Inc/autessa-python#keys).
+
 The shared client behind every Autessa Python package: the key, retries, errors, pages, webhooks
 and typed models. Feature packages install it for you.
 
@@ -11,7 +13,7 @@ and typed models. Feature packages install it for you.
    pip install autessa-core
    ```
 
-2. **Set your key.** Which key depends on the feature you call: see [Keys](../../README.md#keys).
+2. **Set your key.** Which key depends on the feature you call: see [Keys](https://github.com/Autessa-Inc/autessa-python/blob/main/README.md#keys).
 
    ```bash
    export AUTESSA_API_KEY="<keyId>:<secret>"

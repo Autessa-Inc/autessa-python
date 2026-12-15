@@ -1,5 +1,7 @@
 # autessa-phone
 
+Part of the official [Autessa Python SDK](https://github.com/Autessa-Inc/autessa-python) for the Autessa enterprise AI agent platform. Needs an Autessa API key: [get a free developer key](https://builder.autessa.com/get-api-key), or see [which key each package needs](https://github.com/Autessa-Inc/autessa-python#keys).
+
 Give an Autessa agent, or your own agent, a phone number. Autessa handles the phone line and the
 voice; your agent can be the brain.
 
@@ -11,7 +13,7 @@ voice; your agent can be the brain.
    pip install autessa-phone
    ```
 
-2. **Set your key.** A developer key from [Get a free API key](https://builder.autessa.com/get-api-key) works when a company admin made it (you are one in the company you get when you sign up). Otherwise use an API key from Settings → API keys with the Phone numbers permission ([which key for which package](../../README.md#keys)).
+2. **Set your key.** A developer key from [Get a free API key](https://builder.autessa.com/get-api-key) works when a company admin made it (you are one in the company you get when you sign up). Otherwise use an API key from Settings → API keys with the Phone numbers permission ([which key for which package](https://github.com/Autessa-Inc/autessa-python/blob/main/README.md#keys)).
 
    ```bash
    export AUTESSA_API_KEY="<keyId>:<secret>"

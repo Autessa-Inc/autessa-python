@@ -2,9 +2,11 @@
 
 > Autessa for Python: one small package per feature, the all-in-one autessa-sdk, and the Autessa CDK (autessa-cdk).
 
-Status: early release (0.x). Not on a package registry yet; install from GitHub.
+Install: `pip install autessa-sdk` (every feature), one feature such as `pip install autessa-firewall`, or `pip install autessa-cdk` (the Autessa CDK, infrastructure as code). All on PyPI.
 
 - Install and quickstart: README.md
+- Website: https://autessa.com
+- Site: https://autessa-inc.github.io/autessa-python/
 - Docs: https://docs.autessa.com
 - Docs for LLMs: https://docs.autessa.com/llms.txt
 - Get an API key: https://builder.autessa.com/get-api-key
@@ -30,3 +32,13 @@ Status: early release (0.x). Not on a package registry yet; install from GitHub.
 - Key: the AUTESSA_API_KEY environment variable (the CDK uses deploy keys). Which key for which package: README.md#keys.
 - Server: https://api.autessa.com, or AUTESSA_BASE_URL.
 - A new account has no firewall policy, so the firewall reports (FLAG) and stops nothing until a policy is set to Enforce.
+
+## Related
+- All Autessa open source: https://autessa-inc.github.io/ (llms.txt: https://autessa-inc.github.io/llms.txt)
+- Python SDK: https://github.com/Autessa-Inc/autessa-python (pip install autessa-sdk)
+- Java SDK: https://github.com/Autessa-Inc/autessa-java (com.autessa:autessa-sdk)
+- TypeScript SDK: https://github.com/Autessa-Inc/autessa-js (npm install @autessa/sdk)
+- Autessa CDK (infrastructure as code): pip install autessa-cdk; npm install @autessa/cdk; com.autessa:autessa-cdk with the Maven plugin or Gradle plugin com.autessa.cdk
+- Integrations: langchain-autessa, pipecat-autessa, livekit-plugins-autessa, autessa-litellm-guardrail, autessa-ai-sdk, autessa-mcp
+- GitHub Actions: autessa-deploy-action, autessa-eval-action
+- Examples: https://github.com/Autessa-Inc/autessa-examples

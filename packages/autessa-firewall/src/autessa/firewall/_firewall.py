@@ -62,7 +62,7 @@ __all__ = [
 
 Phase = Literal["USER_INPUT", "TOOL_CALL", "TOOL_RESULT", "FINAL_RESPONSE", "VOICE", "TOOL_DEFINITIONS"]
 Profile = Literal["fast", "balanced", "thorough"]
-#: Finding kinds for the TOOL_DEFINITIONS phase (preview).
+#: Finding kinds for the TOOL_DEFINITIONS phase.
 TOOL_DEFINITION_FINDINGS = ("TOOL_POISONING", "DEFINITION_CHANGED", "HIDDEN_INSTRUCTIONS", "EXCESSIVE_PERMISSION")
 _PHASES = frozenset(Phase.__args__)  # type: ignore[attr-defined]
 ChallengeMethod = Literal["WORD_OF_DAY", "PASSPHRASE", "TOTP", "PUSH_APPROVE"]
