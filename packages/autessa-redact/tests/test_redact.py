@@ -388,3 +388,16 @@ def test_wait_for_item_stops_on_a_chunked_item_that_ended(opts, status, code):
     )
     item = Redact(**opts).wait_for_item("i", timeout=1, interval=0.01)
     assert (item.status, item.error_code, item.error) == (status, code, "Why, in plain words.")
+
+
+@respx.mock
+def test_chunked_items_take_every_redaction_option(opts):
+    create = respx.post(f"{BASE}/clients/call-redaction/items").mock(
+        return_value=httpx.Response(200, json={"itemId": "i", "status": "RECEIVING"})
+    )
+    Redact(**opts).create_item(
+        "pcm16", 16000, 2, payment_segment=False, keep=["8005550100"], tuning={"mode": "thorough"}
+    )
+    body = json.loads(create.calls.last.request.content)
+    assert body["paymentSegment"] is False
+    assert body["keep"] == ["8005550100"] and body["tuning"] == {"mode": "thorough"}

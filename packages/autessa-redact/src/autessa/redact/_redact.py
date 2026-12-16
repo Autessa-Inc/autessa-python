@@ -401,11 +401,22 @@ class Redact(SyncFeature):
         language: Literal["en", "es", "auto"] | None = None,
         webhook_url: str | None = None,
         types: Sequence[str] | None = None,
+        audio_redaction: Literal["SILENCE", "TONE"] | None = None,
+        payment_segment: bool | None = None,
+        redact_all_channels: bool | None = None,
+        keep: Sequence[str | Mapping[str, Any]] | None = None,
+        tuning: Mapping[str, Any] | None = None,
+        vocabulary: Mapping[str, Any] | None = None,
+        retain_original_days: int | None = None,
     ) -> RedactCreateItemResponse:
         """Start a chunked item.
 
         Send audio with :meth:`append_chunk`, then call :meth:`finalize`.
         Nothing is redacted until finalize; then the whole recording is processed.
+
+        The redaction options are the same as :meth:`redact_file`'s. With card types,
+        ``payment_segment=False`` silences only the card details, not the whole payment stretch;
+        ``keep`` lists values never to redact, such as your own phone number.
         """
         body = build_body(
             RedactCreateItemRequest,
@@ -416,6 +427,13 @@ class Redact(SyncFeature):
             language=language,
             webhook_url=webhook_url,
             types=_types(types),
+            audio_redaction=audio_redaction,
+            payment_segment=payment_segment,
+            redact_all_channels=redact_all_channels,
+            keep=list(keep) if keep is not None else None,
+            tuning=dict(tuning) if tuning is not None else None,
+            vocabulary=dict(vocabulary) if vocabulary is not None else None,
+            retain_original_days=retain_original_days,
         )
         return RedactCreateItemResponse.model_validate(
             self._request("POST", "/clients/call-redaction/items", json=body)
@@ -726,8 +744,15 @@ class AsyncRedact(AsyncFeature):
         language: Literal["en", "es", "auto"] | None = None,
         webhook_url: str | None = None,
         types: Sequence[str] | None = None,
+        audio_redaction: Literal["SILENCE", "TONE"] | None = None,
+        payment_segment: bool | None = None,
+        redact_all_channels: bool | None = None,
+        keep: Sequence[str | Mapping[str, Any]] | None = None,
+        tuning: Mapping[str, Any] | None = None,
+        vocabulary: Mapping[str, Any] | None = None,
+        retain_original_days: int | None = None,
     ) -> RedactCreateItemResponse:
-        """Start a chunked item (async)."""
+        """Start a chunked item (async). See :meth:`Redact.create_item`."""
         body = build_body(
             RedactCreateItemRequest,
             format=format,
@@ -737,6 +762,13 @@ class AsyncRedact(AsyncFeature):
             language=language,
             webhook_url=webhook_url,
             types=_types(types),
+            audio_redaction=audio_redaction,
+            payment_segment=payment_segment,
+            redact_all_channels=redact_all_channels,
+            keep=list(keep) if keep is not None else None,
+            tuning=dict(tuning) if tuning is not None else None,
+            vocabulary=dict(vocabulary) if vocabulary is not None else None,
+            retain_original_days=retain_original_days,
         )
         return RedactCreateItemResponse.model_validate(
             await self._request("POST", "/clients/call-redaction/items", json=body)

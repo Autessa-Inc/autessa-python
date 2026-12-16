@@ -25,17 +25,17 @@ classifiers = [
   "Typing :: Typed",
 ]
 dependencies = [
-  "autessa-core>=0.1.0,<0.2",
-  "autessa-firewall>=0.1.0,<0.2",
-  "autessa-redact>=0.1.0,<0.2",
-  "autessa-rag>=0.1.0,<0.2",
-  "autessa-messaging>=0.1.0,<0.2",
-  "autessa-phone>=0.1.0,<0.2",
-  "autessa-evals>=0.1.0,<0.2",
-  "autessa-approvals>=0.1.0,<0.2",
-  "autessa-cards>=0.1.0,<0.2",
-  "autessa-agents>=0.1.0,<0.2",
-  "autessa-synth>=0.1.0,<0.2",
+  "autessa-core>=0.1.1,<0.2",
+  "autessa-firewall>=0.1.1,<0.2",
+  "autessa-redact>=0.1.1,<0.2",
+  "autessa-rag>=0.1.1,<0.2",
+  "autessa-messaging>=0.1.1,<0.2",
+  "autessa-phone>=0.1.1,<0.2",
+  "autessa-evals>=0.1.1,<0.2",
+  "autessa-approvals>=0.1.1,<0.2",
+  "autessa-cards>=0.1.1,<0.2",
+  "autessa-agents>=0.1.1,<0.2",
+  "autessa-synth>=0.1.1,<0.2",
 ]
 
 [project.urls]

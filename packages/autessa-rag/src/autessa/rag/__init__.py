@@ -6,7 +6,7 @@ from autessa.core import AsyncAutessaClient, AutessaClient, AutessaError
 
 from ._rag import AsyncRag, Hit, Rag, Row, SearchResult, from_column_value, to_column_value, where
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 __all__ = [
     "Rag",

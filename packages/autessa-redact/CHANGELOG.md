@@ -2,7 +2,11 @@
 
 All notable changes to this package are listed here. This project uses semantic versioning.
 
-## 0.1.0 (unreleased)
+## 0.1.1 (unreleased)
+
+- `create_item` and `chunked` take the redaction options `redact_file` does: `audio_redaction`, `payment_segment`, `redact_all_channels`, `keep`, `tuning`, `vocabulary` and `retain_original_days`.
+
+## 0.1.0
 
 Initial release.
 
