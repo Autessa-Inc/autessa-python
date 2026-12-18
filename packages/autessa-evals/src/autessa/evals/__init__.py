@@ -9,6 +9,7 @@ from ._evals import (
     AsyncEvals,
     Attempt,
     Evals,
+    GradedJob,
     LanguageRow,
     ScorecardRow,
     Simulation,
@@ -16,11 +17,12 @@ from ._evals import (
     turn,
 )
 
-__version__ = "0.1.1"
+__version__ = "0.2.0"
 
 __all__ = [
     "Evals",
     "AsyncEvals",
+    "GradedJob",
     "Simulation",
     "ScorecardRow",
     "LanguageRow",

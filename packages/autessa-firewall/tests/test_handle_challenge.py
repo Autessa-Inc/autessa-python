@@ -13,6 +13,7 @@ from autessa.core import NotFoundError
 from autessa.firewall import AsyncFirewall, ChallengeResult, Firewall, InspectResult
 
 BASE = "https://api.test"
+SID = "aafs1.test.signed.1.sig"  # already signed, so no session is started
 ANSWER = "lantern-7731"
 CHALLENGE = {"challengeId": "ch_1", "methods": ["WORD_OF_DAY"], "prompt": "What is the word of the day?"}
 CHALLENGE_VERDICT = {
@@ -41,18 +42,18 @@ def test_user_input_verify_gets_the_answer_and_the_rerun_is_allowed(opts):
         return_value=httpx.Response(200, json={"status": "PASSED", "attemptsLeft": 3})
     )
     fw = Firewall(**opts)
-    result = fw.check_input("conv-1", "What is my balance?", subject_id="member-1")
+    result = fw.check_input(SID, "What is my balance?", subject_id="member-1")
     assert result.needs_challenge
 
     outcome = fw.handle_challenge(result, ANSWER)
     assert outcome == ChallengeResult(
-        passed=True, status="PASSED", locked=False, pending=False, attempts_left=3, duress=False, challenge_id="ch_1"
+        passed=True, status="PASSED", locked=False, pending=False, attempts_left=3, challenge_id="ch_1"
     )
-    assert outcome.proceed
+    assert outcome.passed
     assert ANSWER not in repr(outcome)
     assert ANSWER not in json.dumps(dataclasses.asdict(outcome))
 
-    rerun = fw.check_input("conv-1", "What is my balance?", subject_id="member-1")
+    rerun = fw.check_input(SID, "What is my balance?", subject_id="member-1")
     assert rerun.allowed
 
     assert _paths() == ["/clients/aaf/inspect", "/clients/aaf/challenge/verify", "/clients/aaf/inspect"]
@@ -72,12 +73,12 @@ def test_tool_call_is_checked_again_after_a_pass_with_the_same_name_and_args(opt
     )
     fw = Firewall(**opts)
     args = {"orderId": "o-1", "amount": 40}
-    result = fw.check_tool_call("conv-2", "refund", args)
-    assert fw.handle_challenge(result, ANSWER).proceed
-    assert fw.check_tool_call("conv-2", "refund", args).allowed
+    result = fw.check_tool_call(SID, "refund", args)
+    assert fw.handle_challenge(result, ANSWER).passed
+    assert fw.check_tool_call(SID, "refund", args).allowed
 
     first, again = _bodies(inspect)
-    assert first == {"sessionId": "conv-2", "phase": "TOOL_CALL", "toolName": "refund", "args": args}
+    assert first == {"sessionId": SID, "phase": "TOOL_CALL", "toolName": "refund", "args": args}
     assert again == first
     assert len(respx.calls) == 3
 
@@ -94,10 +95,10 @@ def test_wrong_answer_reports_tries_left_and_a_lock_says_stop(opts):
     verdict = InspectResult.model_validate(CHALLENGE_VERDICT)
     failed = fw.handle_challenge(verdict, "wrong")
     assert (failed.passed, failed.status, failed.locked, failed.attempts_left) == (False, "FAILED", False, 1)
-    assert not failed.proceed
+    assert not failed.passed
     locked = fw.handle_challenge(verdict, "wrong again")
     assert (locked.passed, locked.status, locked.locked, locked.attempts_left) == (False, "LOCKED", True, 0)
-    assert not locked.proceed
+    assert not locked.passed
 
 
 @respx.mock
@@ -107,68 +108,28 @@ def test_push_approve_waiting_is_pending(opts):
     )
     outcome = Firewall(**opts).handle_challenge(CHALLENGE, "", method="PUSH_APPROVE")
     assert (outcome.passed, outcome.pending, outcome.locked, outcome.attempts_left) == (False, True, False, None)
-    assert not outcome.proceed
+    assert not outcome.passed
     assert _bodies(verify) == [{"challengeId": "ch_1", "answer": "", "method": "PUSH_APPROVE"}]
 
 
 @respx.mock
-def test_duress_passes_with_duress_set_and_proceed_false(opts):
-    respx.post(f"{BASE}/clients/aaf/challenge/verify").mock(
-        return_value=httpx.Response(200, json={"status": "PASSED", "duress": True})
-    )
-    outcome = Firewall(**opts).handle_challenge("ch_1", "harbor")
-    assert outcome.passed and outcome.duress
-    assert not outcome.proceed
-
-
-@respx.mock
-def test_an_app_that_reruns_on_proceed_does_not_run_the_tool_after_duress(opts):
-    # With the server flag that refuses every challenge after duress off, a rerun could come back ALLOW.
-    inspect = respx.post(f"{BASE}/clients/aaf/inspect").mock(
-        side_effect=[httpx.Response(200, json=CHALLENGE_VERDICT), httpx.Response(200, json={"action": "ALLOW"})]
+def test_a_pass_does_not_allow_the_step_by_itself(opts):
+    """The second check can still stop the step, and its answer is the one that counts."""
+    respx.post(f"{BASE}/clients/aaf/inspect").mock(
+        side_effect=[
+            httpx.Response(200, json=CHALLENGE_VERDICT),
+            httpx.Response(200, json={"action": "BLOCK", "enforced": True}),
+        ]
     )
     respx.post(f"{BASE}/clients/aaf/challenge/verify").mock(
-        return_value=httpx.Response(200, json={"status": "PASSED", "duress": True})
+        return_value=httpx.Response(200, json={"status": "PASSED", "attemptsLeft": 3})
     )
     fw = Firewall(**opts)
-    refunds: list[str] = []
-    result = fw.check_tool_call("conv-4", "refund", {"orderId": "o-1"})
+    result = fw.check_tool_call(SID, "refund", {"orderId": "o-1"})
     outcome = fw.handle_challenge(result, "harbor")
-    if outcome.proceed and fw.check_tool_call("conv-4", "refund", {"orderId": "o-1"}).allowed:
-        refunds.append("o-1")
     assert outcome.passed
-    assert refunds == []
-    assert inspect.call_count == 1
-
-
-@respx.mock
-def test_duress_at_a_tool_call_looks_verified_but_the_tool_does_not_run(opts):
-    respx.post(f"{BASE}/clients/aaf/inspect").mock(return_value=httpx.Response(200, json=CHALLENGE_VERDICT))
-    respx.post(f"{BASE}/clients/aaf/challenge/verify").mock(
-        return_value=httpx.Response(200, json={"status": "PASSED", "attemptsLeft": 3, "duress": True})
-    )
-    fw = Firewall(**opts)
-    refunds: list[str] = []
-    shown: list[str] = []
-
-    # The documented loop: ask, answer, then act on the outcome.
-    result = fw.check_tool_call("conv-3", "refund", {"orderId": "o-1"})
-    outcome = fw.handle_challenge(result, "harbor")
-    if outcome.passed:
-        shown.append("Thank you, you're verified.")   # what the person sees: the same as a real pass
-    if outcome.duress:
-        tool_output = "That isn't available right now."
-    elif outcome.proceed:
-        refunds.append("o-1")
-        tool_output = "refunded o-1"
-
-    assert outcome.passed and outcome.status == "PASSED" and not outcome.locked
-    assert shown == ["Thank you, you're verified."]
-    assert refunds == []
-    assert tool_output == "That isn't available right now."
-    assert "duress" not in tool_output.lower()
-    # No rerun: the session now counts as verified, so a rerun could come back allowed.
-    assert _paths() == ["/clients/aaf/inspect", "/clients/aaf/challenge/verify"]
+    again = fw.check_tool_call(SID, "refund", {"orderId": "o-1"}).decide(can_verify=True)
+    assert not again.proceed and again.hold is None and again.tool_result == "This can't be done."
 
 
 @respx.mock
@@ -226,10 +187,10 @@ async def test_async_tool_call_flow(opts):
         return_value=httpx.Response(200, json={"status": "PASSED", "attemptsLeft": 2})
     )
     fw = AsyncFirewall(**opts)
-    result = await fw.check_tool_call("conv-3", "refund", {"amount": 40})
+    result = await fw.check_tool_call(SID, "refund", {"amount": 40})
     outcome = await fw.handle_challenge(result, ANSWER, spoken=True)
-    assert outcome.passed and outcome.proceed and outcome.attempts_left == 2
-    assert (await fw.check_tool_call("conv-3", "refund", {"amount": 40})).allowed
+    assert outcome.passed and outcome.attempts_left == 2
+    assert (await fw.check_tool_call(SID, "refund", {"amount": 40})).allowed
     assert _bodies(verify) == [{"challengeId": "ch_1", "answer": ANSWER, "transcript": ANSWER}]
     first, again = _bodies(inspect)
     assert again == first and ANSWER not in json.dumps(again)

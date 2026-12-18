@@ -1,0 +1,33 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "autessa"
+version = "0.2.0"
+description = "Every Autessa feature in one install. Installs autessa-sdk."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+authors = [{ name = "Autessa, Inc." }]
+keywords = ["autessa", "sdk", "ai-agents", "guardrails"]
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3",
+  "Operating System :: OS Independent",
+]
+dependencies = [
+  "autessa-sdk>=0.2.0,<0.3",
+]
+
+[project.urls]
+Homepage = "https://docs.autessa.com"
+Repository = "https://github.com/Autessa-Inc/autessa-python"
+Issues = "https://github.com/Autessa-Inc/autessa-python/issues"
+Changelog = "https://github.com/Autessa-Inc/autessa-python/blob/main/packages/autessa/CHANGELOG.md"
+
+# No modules of its own: it only installs the packages above.
+[tool.hatch.build.targets.wheel]
+bypass-selection = true

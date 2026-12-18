@@ -2,7 +2,13 @@
 
 All notable changes to this package are listed here. This project uses semantic versioning.
 
-## 0.1.1 (unreleased)
+## 0.2.0 (unreleased)
+
+- `FirewallPolicy` accepts the settings `scanEveryToolCall`, `sensitiveDataOut`, `session` and `toolResults`.
+- `autessa-cdk publish --stage X` publishes what a stage has deployed to the Marketplace, as the listing in `autessa.listing.yaml`: the listing is created the first time, then gets a new version each time. `--listing-version`, `--changelog`, `--release draft|company|review`, `--notes` and `--json`. It needs the stage's deploy key with "Publish to Marketplace" (`MARKETPLACE_PUBLISH`), and takes one stage, not a fanout group.
+- `publish()`, `load_listing()`, `ListingFile`, `ListingError`, `PublishResponse` and `DeployClient.publish()` for the same from code.
+
+## 0.1.1
 
 - No code changes. Released together with the other packages in this repo.
 

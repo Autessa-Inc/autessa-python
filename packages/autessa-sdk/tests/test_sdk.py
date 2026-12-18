@@ -33,7 +33,7 @@ def test_namespace_package_still_holds_every_package():
     import autessa
 
     assert not hasattr(autessa, "__file__") or autessa.__file__ is None
-    for name in ("core", "firewall", "redact", "rag", "messaging", "phone", "evals", "approvals", "cards",
+    for name in ("core", "firewall", "redact", "rag", "messaging", "phone", "evals", "approvals", "bank", "cards",
                  "agents", "synth", "sdk", "cdk"):
         importlib.import_module(f"autessa.{name}")
 

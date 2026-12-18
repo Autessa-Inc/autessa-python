@@ -7,7 +7,7 @@ import pytest
 import respx
 
 from autessa.core import AuthError
-from autessa.rag import AsyncRag, Rag, from_column_value, to_column_value, where
+from autessa.rag import AsyncRag, Rag, from_column_value, row_text, to_column_value, where
 
 BASE = "https://api.test"
 TABLE_RESULTS = {
@@ -190,3 +190,10 @@ async def test_async_rag(opts):
         assert [r.id async for r in rag.query("t", filter={"a": 1})] == [1]
         assert (await rag.drive.read("d", path="/x")).text == "hi"
         assert [n.node_id async for n in rag.drive.find("d")] == ["9"]
+
+
+def test_row_text():
+    row = {"title": {"columnType": "SHORT_TEXT", "textValue": "Refunds"}, "views": {"columnType": "INTEGER", "integerValue": 3},
+           "body": "Within 30 days."}
+    assert row_text(row) == "Refunds\nWithin 30 days."
+    assert row_text(row, "body") == "Within 30 days." and row_text(row, "views") == "" and row_text(row, "nope") == "" and row_text(None) == ""

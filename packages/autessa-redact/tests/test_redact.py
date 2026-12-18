@@ -7,7 +7,7 @@ import pytest
 import respx
 
 from autessa.core import AutessaTimeoutError, ValidationError
-from autessa.redact import MAX_CHUNK_BYTES, AsyncRedact, Redact
+from autessa.redact import MAX_CHUNK_BYTES, AsyncRedact, Redact, missing_chunks
 
 BASE = "https://api.test"
 DONE = {
@@ -401,3 +401,25 @@ def test_chunked_items_take_every_redaction_option(opts):
     body = json.loads(create.calls.last.request.content)
     assert body["paymentSegment"] is False
     assert body["keep"] == ["8005550100"] and body["tuning"] == {"mode": "thorough"}
+
+
+@respx.mock
+def test_wait_for_evidence(opts, sleeps):
+    route = respx.get(f"{opts['base_url']}/clients/call-redaction/items/itm_1/evidence").mock(
+        side_effect=[httpx.Response(202, json={"status": "VERIFYING"}), httpx.Response(200, json={"status": "READY", "signature": "s"})])
+    assert Redact(**opts).wait_for_evidence("itm_1") == {"status": "READY", "signature": "s"}
+    assert route.call_count == 2 and len(sleeps) == 1
+
+
+@respx.mock
+async def test_async_wait_for_evidence(opts):
+    respx.get(f"{opts['base_url']}/clients/call-redaction/items/itm_1/evidence").mock(
+        return_value=httpx.Response(200, json={"status": "UNAVAILABLE", "reason": "No audio."}))
+    async with AsyncRedact(**opts) as redact:
+        assert (await redact.wait_for_evidence("itm_1"))["status"] == "UNAVAILABLE"
+
+
+def test_missing_chunks_reads_the_error():
+    err = ValidationError("Missing.", status=422, code="MISSING_CHUNKS", details={"missing": [{"channel": 1, "seq": 4}]})
+    assert missing_chunks(err) == [(1, 4)]
+    assert missing_chunks(ValidationError("Bad.", code="BAD_REQUEST")) is None

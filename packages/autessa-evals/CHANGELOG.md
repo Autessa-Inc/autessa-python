@@ -2,9 +2,14 @@
 
 All notable changes to this package are listed here. This project uses semantic versioning.
 
-## 0.1.1 (unreleased)
+## 0.2.0 (unreleased)
 
 - No code changes. Released together with the other packages in this repo.
+
+## 0.1.1
+
+- `grade_all`: grade many conversations and get every finished item back in order.
+- `wait_for_item`.
 
 ## 0.1.0
 

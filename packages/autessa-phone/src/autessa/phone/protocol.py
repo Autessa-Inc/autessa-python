@@ -26,9 +26,11 @@ from __future__ import annotations
 
 import base64
 import hmac
+import inspect
 import json
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Union
 
 __all__ = [
     "SAMPLE_RATE_HZ",
@@ -39,6 +41,7 @@ __all__ = [
     "ErrorEvent",
     "TRANSFER_NOT_ALLOWED",
     "parse_message",
+    "message_handler",
     "error_event",
     "is_transfer_refused",
     "check_auth",
@@ -142,6 +145,57 @@ def is_transfer_refused(message: dict[str, Any]) -> bool:
     """True for ``{"event": "error", "code": "TRANSFER_NOT_ALLOWED"}``."""
     event = error_event(message)
     return bool(event and event.transfer_not_allowed)
+
+
+Handler = Callable[[dict[str, Any]], Union[Awaitable[None], None]]
+
+
+def message_handler(
+    *,
+    on_start: Handler | None = None,
+    on_media: Handler | None = None,
+    on_dtmf: Handler | None = None,
+    on_stop: Handler | None = None,
+    on_prompt: Handler | None = None,
+    on_mark: Handler | None = None,
+    on_transfer_not_allowed: Handler | None = None,
+    on_error: Handler | None = None,
+) -> Callable[[str | bytes | dict[str, Any]], Awaitable[dict[str, Any]]]:
+    """Route each websocket message to its callback, and return the parsed message.
+
+    Callbacks take the message and may be plain or async. A refused transfer goes
+    to ``on_transfer_not_allowed``, or to ``on_error`` when that is not set. An
+    ``error`` message is never raised, and the call goes on::
+
+        handle = message_handler(
+            on_prompt=answer,
+            on_transfer_not_allowed=lambda m: ws.send(text("I can't transfer you to that number.")),
+        )
+        async for raw in ws:
+            await handle(raw)
+    """
+    handlers: dict[str, Handler | None] = {
+        "start": on_start,
+        "media": on_media,
+        "dtmf": on_dtmf,
+        "stop": on_stop,
+        "prompt": on_prompt,
+        "mark": on_mark,
+        "error": on_error,
+    }
+
+    async def handle(raw: str | bytes | dict[str, Any]) -> dict[str, Any]:
+        message = parse_message(raw)
+        handler = handlers[message["event"]]
+        if on_transfer_not_allowed is not None and is_transfer_refused(message):
+            handler = on_transfer_not_allowed
+        if handler is not None:
+            result = handler(message)
+            if inspect.isawaitable(result):
+                await result
+        return message
+
+    return handle
 
 
 def check_auth(start_message: dict[str, Any], expected_secret: str | None) -> bool:

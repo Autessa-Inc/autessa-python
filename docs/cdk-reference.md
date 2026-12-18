@@ -363,6 +363,7 @@ Passing locally doesn't prove a tool works in a tenant. Run it there before you 
 | `autessa-cdk rollback --stage X [--to <id>]` | Goes back to the last good deployment, or a given one. |
 | `autessa-cdk deployments --stage X` | Lists past deployments. |
 | `autessa-cdk pull --stage X [--resources a,b]` | Writes the tenant's resources to `autessa.yaml` and downloads tool sources. `--resources` takes logical ids or kinds (`tables`, `tools`, ...), and what they depend on comes too. An agent's firewall policy comes back in `firewallPolicies` as `{ logicalId: <Policy>.<Agent>, agent: <Agent>, setting }`, the same entry `build` writes for an agent's `firewallPolicy`, so the file deploys back unchanged. `firewallPolicies` (or a policy's logicalId) also brings the agents it's on. |
+| `autessa-cdk publish --stage X` | Publishes what the stage has deployed to the Marketplace, as the listing in `autessa.listing.yaml`. See [Publish to the Marketplace](#publish-to-the-marketplace). |
 | `autessa-cdk init agent <name>` | Writes a new project in `<name>/`: one `Agent`, one `Tool` (`tools/lookup.as`), its `firewall=` setting, a `dev` stage, offline tests and a README. It never overwrites a file. |
 | `autessa-cdk test [--before-deploy]` | Runs `tests/**/*.test.yaml` on your machine, with no account. `--before-deploy` runs the offline checks instead. See [Test locally](#test-locally). |
 | `autessa-cdk dev` | Serves the project's apps locally with sample data. |
@@ -401,6 +402,38 @@ Each deploy and rollback tells Autessa where it came from, for the tenant's Depl
 names and links are sent, never a secret. From your own code, `DeployClient(source="API")`.
 
 `deploy` runs the offline checks first and exits 7 on a problem.
+
+## Publish to the Marketplace
+
+`autessa-cdk publish --stage prod` publishes what `prod` has deployed as a version of your company's Marketplace
+listing. The listing is created the first time, then gets a new version each time. It needs the stage's deploy key
+with "Publish to Marketplace" (`MARKETPLACE_PUBLISH`), and takes one stage, not a fanout group.
+
+The listing is `autessa.listing.yaml` (or `.yml`) in the project folder:
+
+```yaml
+slug: order-desk          # required: 3 to 100 lowercase letters, digits and dashes
+name: Order desk
+description: Answers order questions by chat and phone.
+longDescription: |
+  ...
+tags: [orders, support]
+thumbnail: https://img.example.com/cover.png   # or a key from `autessa marketplace upload-listing-image`
+screenshots: [https://img.example.com/1.png]
+audience: PUBLIC          # PUBLIC (default), ORGANIZATION or PARTNER_CLIENTS
+```
+
+| Flag | What it does |
+|---|---|
+| `--listing-version 1.2.0` | The version (default 1.0.0, then the next patch). A version the listing already has changes nothing. |
+| `--changelog <text>` | What changed in this version. |
+| `--release draft\|company\|review` | `draft` (default) is private to your company's listing editors, `company` shows it to your company, and `review` submits it: public listings wait for Autessa's review. |
+| `--notes <text>` | With `--release review`: notes for the reviewers. |
+| `--json` | Print the result as JSON. |
+
+A missing or wrong listing file, a fanout group, or a version that doesn't look like `1.2.0` is refused before
+anything is sent (exit 1). From code: `publish(".", stage="prod", version="1.2.0", release="review")` returns the
+stage and a `PublishResponse` (`slug`, `version`, `created`, `unchanged`, `release`, `review_status`, `warnings`, ...).
 
 ## Existing resources and dropped columns
 

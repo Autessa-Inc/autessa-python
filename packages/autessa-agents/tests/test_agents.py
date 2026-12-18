@@ -28,9 +28,12 @@ def test_start_creates_then_sends(opts):
     reply = Agents(**opts).start(A, "Where is order A1?", external_id="ticket-9", metadata={"channel": "web"})
     assert reply.conversation_id == "c1" and reply.reply == "Order A1 shipped." and reply.agent_name == "Helper"
     assert create.calls.last.request.url.params["resourceId"] == A
-    assert _body(create) == {"agentId": A, "externalId": "ticket-9", "metadata": {"channel": "web"}}
+    assert _body(create) == {"agentId": A}
     assert execute.calls.last.request.url.params["resourceId"] == A
-    assert _body(execute) == {"agentId": A, "conversationId": "c1", "input": [{"inputType": "TEXT", "content": "Where is order A1?"}]}
+    assert _body(execute) == {
+        "agentId": A, "conversationId": "c1", "input": [{"inputType": "TEXT", "content": "Where is order A1?"}],
+        "environmentVariables": {"channel": "web", "externalId": "ticket-9"},
+    }
     assert execute.calls.last.request.headers["User-Agent"].endswith("(agents)")
 
 
@@ -139,3 +142,26 @@ async def test_async_agents(opts):
             assert (await c.send("again")).reply == "async hello"
         assert await agents.status("c9") == "CLOSED"
     assert close.call_count == 1 and status.call_count == 1
+
+
+@respx.mock
+def test_conversation_sends_your_id_once_and_turn_options(opts):
+    respx.post(f"{BASE}/clients/agents/execute-create").mock(return_value=httpx.Response(200, json={"conversationId": "c1"}))
+    execute = respx.post(f"{BASE}/clients/agents/execute").mock(return_value=_reply("ok"))
+    c = Agents(**opts).conversation(A, external_id="ticket-9", metadata={"vip": True})
+    c.send("one", environment_variables={"region": "west"}, output_mode="TEXT", prompt_variables={"tone": "brief"})
+    c.send("two")
+    assert _body(execute, 0)["environmentVariables"] == {"vip": "true", "externalId": "ticket-9", "region": "west"}
+    assert _body(execute, 0)["executionOutputMode"] == "TEXT"
+    assert _body(execute, 0)["promptTemplateVariables"] == {"tone": "brief"}
+    assert "environmentVariables" not in _body(execute, 1) and "executionOutputMode" not in _body(execute, 1)
+
+
+@respx.mock
+async def test_async_conversation_sends_your_id(opts):
+    respx.post(f"{BASE}/clients/agents/execute-create").mock(return_value=httpx.Response(200, json={"conversationId": "c1"}))
+    execute = respx.post(f"{BASE}/clients/agents/execute").mock(return_value=_reply("ok"))
+    async with AsyncAgents(**opts) as agents:
+        await agents.start(A, "hi", external_id="ticket-9", output_mode="TEXT")
+    assert _body(execute)["environmentVariables"] == {"externalId": "ticket-9"}
+    assert _body(execute)["executionOutputMode"] == "TEXT"

@@ -2,7 +2,12 @@
 
 All notable changes to this package are listed here. This project uses semantic versioning.
 
-## 0.1.1 (unreleased)
+## 0.2.0 (unreleased)
+
+- Models and operations follow the current API spec. Firewall answers accept values a newer server adds.
+- Added: `FIREWALL_ACTION_TABLE` and `FIREWALL_ACTION_TEXTS` in `autessa.core.models`.
+
+## 0.1.1 (2026-12-17)
 
 - No code changes. Released together with the other packages in this repo.
 

@@ -5,11 +5,11 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from autessa.core import AsyncFeature, SyncFeature, async_wait_until, build_body, path, wait_until
+from autessa.core import AsyncFeature, AutessaError, SyncFeature, async_wait_until, build_body, path, wait_until
 from autessa.core.models import (
     EvalCreateJobRequest,
     EvalCreateJobResponse,
@@ -31,6 +31,7 @@ from autessa.core.pagination import PAGE
 __all__ = [
     "Evals",
     "AsyncEvals",
+    "GradedJob",
     "Simulation",
     "ScorecardRow",
     "LanguageRow",
@@ -178,6 +179,37 @@ def _job_done(job: EvalJob) -> bool:
     return job.status == "COMPLETED"
 
 
+def _item_done(item: EvalItem) -> bool:
+    return item.status in ("COMPLETED", "FAILED")
+
+
+def _submitted_job_id(created: EvalCreateJobResponse) -> str:
+    job_id = created.job.job_id if created.job else None
+    if not job_id:
+        raise AutessaError("The server did not return a job id.", code="INVALID_RESPONSE")
+    return job_id
+
+
+def _reused(created: EvalCreateJobResponse, job_id: str) -> list[EvalItem]:
+    """Items graded by an earlier job: their external_id was submitted before."""
+    return [i for i in created.items or [] if i.reused or (i.job_id is not None and i.job_id != job_id)]
+
+
+def _in_order(created: EvalCreateJobResponse, finished: Sequence[EvalItem]) -> list[EvalItem]:
+    """Every item once, in the order submitted."""
+    by_id = {i.item_id: i for i in finished}
+    submitted = created.items or []
+    listed = {i.item_id for i in submitted}
+    return [by_id.get(i.item_id, i) for i in submitted] + [i for i in finished if i.item_id not in listed]
+
+
+class GradedJob(NamedTuple):
+    """What :meth:`Evals.grade_all` returns: the finished job and every graded item."""
+
+    job: EvalJob
+    items: list[EvalItem]
+
+
 def _sim_done(sim: Simulation) -> bool:
     return sim.status in ("COMPLETED", "FAILED")
 
@@ -269,6 +301,32 @@ class Evals(SyncFeature):
     def wait_for_job(self, job_id: str, *, timeout: float | None = 1800.0, interval: float = 3.0) -> EvalJob:
         """Wait until a grading job is COMPLETED."""
         return wait_until(lambda: self.get_job(job_id), _job_done, timeout=timeout, interval=interval, what=f"job {job_id}")
+
+    def wait_for_item(self, item_id: str, *, timeout: float | None = 1800.0, interval: float = 3.0) -> EvalItem:
+        """Wait until one item is graded: COMPLETED or FAILED."""
+        return wait_until(
+            lambda: self.get_item(item_id), _item_done, timeout=timeout, interval=interval, what=f"item {item_id}"
+        )
+
+    def grade_all(
+        self, transcripts: Sequence[Mapping[str, Any]], *, timeout: float | None = 1800.0, interval: float = 3.0
+    ) -> GradedJob:
+        """Grade many conversations and return every finished item, in the order submitted.
+
+        ``transcripts`` are as in :meth:`create_job`. One whose ``external_id`` was
+        graded before is not graded again: its earlier result takes its place, so
+        ``items`` can hold items the new job does not. ``timeout`` applies to each wait.
+        """
+        created = self.create_job(transcripts)
+        job_id = _submitted_job_id(created)
+        job = self.wait_for_job(job_id, timeout=timeout, interval=interval)
+        finished = list(self.list_job_items(job_id))
+        for item in _reused(created, job_id):
+            # An earlier job may still be grading it.
+            if item.item_id and not _item_done(item):
+                item = self.wait_for_item(item.item_id, timeout=timeout, interval=interval)
+            finished.append(item)
+        return GradedJob(job, _in_order(created, finished))
 
     # -- attack simulator -------------------------------------------------
 
@@ -401,6 +459,32 @@ class AsyncEvals(AsyncFeature):
         return await async_wait_until(
             lambda: self.get_job(job_id), _job_done, timeout=timeout, interval=interval, what=f"job {job_id}"
         )
+
+    async def wait_for_item(self, item_id: str, *, timeout: float | None = 1800.0, interval: float = 3.0) -> EvalItem:
+        """Wait until one item is graded: COMPLETED or FAILED (async)."""
+        return await async_wait_until(
+            lambda: self.get_item(item_id), _item_done, timeout=timeout, interval=interval, what=f"item {item_id}"
+        )
+
+    async def grade_all(
+        self, transcripts: Sequence[Mapping[str, Any]], *, timeout: float | None = 1800.0, interval: float = 3.0
+    ) -> GradedJob:
+        """Grade many conversations and return every finished item, in the order submitted (async).
+
+        ``transcripts`` are as in :meth:`create_job`. One whose ``external_id`` was
+        graded before is not graded again: its earlier result takes its place, so
+        ``items`` can hold items the new job does not. ``timeout`` applies to each wait.
+        """
+        created = await self.create_job(transcripts)
+        job_id = _submitted_job_id(created)
+        job = await self.wait_for_job(job_id, timeout=timeout, interval=interval)
+        finished = [i async for i in self.list_job_items(job_id)]
+        for item in _reused(created, job_id):
+            # An earlier job may still be grading it.
+            if item.item_id and not _item_done(item):
+                item = await self.wait_for_item(item.item_id, timeout=timeout, interval=interval)
+            finished.append(item)
+        return GradedJob(job, _in_order(created, finished))
 
     async def start_simulation(
         self,

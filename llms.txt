@@ -2,7 +2,7 @@
 
 > Autessa for Python: one small package per feature, the all-in-one autessa-sdk, and the Autessa CDK (autessa-cdk).
 
-Install: `pip install autessa-sdk` (every feature), one feature such as `pip install autessa-firewall`, or `pip install autessa-cdk` (the Autessa CDK, infrastructure as code). All on PyPI.
+Install: `pip install autessa-sdk` (every feature; `pip install autessa` is the same), one feature such as `pip install autessa-firewall`, or `pip install autessa-cdk` (the Autessa CDK, infrastructure as code). All on PyPI.
 
 - Install and quickstart: README.md
 - Website: https://autessa.com
@@ -20,10 +20,12 @@ Install: `pip install autessa-sdk` (every feature), one feature such as `pip ins
 - packages/autessa-phone/README.md
 - packages/autessa-evals/README.md
 - packages/autessa-approvals/README.md
+- packages/autessa-bank/README.md
 - packages/autessa-cards/README.md
 - packages/autessa-agents/README.md
 - packages/autessa-synth/README.md
 - packages/autessa-sdk/README.md
+- packages/autessa/README.md
 - packages/autessa-cdk/README.md
 - docs/cdk-reference.md
 - packages/autessa-core/README.md
@@ -31,7 +33,7 @@ Install: `pip install autessa-sdk` (every feature), one feature such as `pip ins
 ## Conventions
 - Key: the AUTESSA_API_KEY environment variable (the CDK uses deploy keys). Which key for which package: README.md#keys.
 - Server: https://api.autessa.com, or AUTESSA_BASE_URL.
-- A new account has no firewall policy, so the firewall reports (FLAG) and stops nothing until a policy is set to Enforce.
+- Until your company has a firewall policy, the firewall checks nothing: the action is ALLOW and `warnings` says so. Give every check your own conversation id (8 bytes or more, not a placeholder) and follow `result.decide()`.
 
 ## Related
 - All Autessa open source: https://autessa-inc.github.io/ (llms.txt: https://autessa-inc.github.io/llms.txt)

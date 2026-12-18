@@ -2,9 +2,14 @@
 
 All notable changes to this package are listed here. This project uses semantic versioning.
 
-## 0.1.1 (unreleased)
+## 0.2.0 (unreleased)
 
-- No code changes. Released together with the other packages in this repo.
+- Firewall: signed sessions and `decide()`; duress handling is removed. See the autessa-firewall changelog.
+- Added: `decide` and `fail_mode_applies` at the top level.
+
+## 0.1.1
+
+- Adds `autessa-bank`: `Bank`, `Payments` and their async versions.
 
 ## 0.1.0
 

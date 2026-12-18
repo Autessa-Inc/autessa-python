@@ -45,6 +45,8 @@ Ask a person to approve an agent's action, then wait for their answer.
 
 - `request(title, *, details=None, approvers=None, timeout=3600, session_id=None)`: returns `approval_id`.
   `approvers` are member emails or group names. The request expires after `timeout` seconds (the decision is then `EXPIRED`).
+- `request_and_wait(title, *, details=None, approvers=None, timeout=3600, wait_timeout=None)`: both in one call.
+  `wait_timeout` stops waiting before the request expires.
 - `get(approval_id)`: the decision now: `PENDING`, `APPROVED`, `DENIED` or `EXPIRED`.
 - `wait(approval_id, *, timeout=None, interval=2.0)`: wait for `APPROVED`, `DENIED` or `EXPIRED`.
   Here `timeout` is how long to wait: past it, `AutessaTimeoutError` is raised and the request stays open.

@@ -2,9 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """The Agent short form: instructions, model, tools, firewall and memory."""
 
+import json
+from pathlib import Path
+
 import pytest
 
-from autessa.cdk import Agent, ConstructError, FirewallPolicy, Project, Tool, build, validate_manifest
+from autessa.cdk import FIREWALL_POLICY_SETTINGS, Agent, ConstructError, FirewallPolicy, Project, Tool, build, validate_manifest
 
 
 def _agent(frag, logical_id):
@@ -96,6 +99,13 @@ def test_unknown_firewall_setting_is_refused_at_build_not_at_deploy():
                    "action": "BLOCK"}],
     })
     assert ok.policy["injectionThreshold"] == 0.7
+
+
+def test_every_firewall_setting_in_the_api_spec_is_known():
+    spec = json.loads((Path(__file__).parents[3] / "openapi" / "autessa-openapi.json").read_text(encoding="utf-8"))
+    # Both hold ids that mean nothing in another company, so a deploy leaves them out.
+    settings = set(spec["components"]["schemas"]["FirewallPolicy"]["properties"]) - {"eventsTableId", "tools"}
+    assert set(FIREWALL_POLICY_SETTINGS) == settings
 
 
 def test_short_form_is_checked():

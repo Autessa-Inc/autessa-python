@@ -4,6 +4,8 @@
 
 from autessa.core import AsyncAutessaClient, AutessaClient, AutessaError
 
+from ._conversation import check_conversation_id
+from ._decision import DEFAULT_SAFE_REPLY, Decision, Hold, decide, fail_mode_applies, stops
 from ._firewall import (
     TOOL_DEFINITION_FINDINGS,
     AsyncFirewall,
@@ -12,19 +14,18 @@ from ._firewall import (
     ChallengeSource,
     Firewall,
     Finding,
-    NOT_AVAILABLE,
     InspectResult,
     Phase,
     Profile,
     Timings,
     ToolDefinition,
     ToolPin,
-    stops,
     tool_definition,
     withheld_tool_names,
 )
+from ._sessions import AsyncFirewallSessions, FirewallSessions, is_signed_session_id
 
-__version__ = "0.1.1"
+__version__ = "0.2.0"
 
 __all__ = [
     "Firewall",
@@ -40,9 +41,17 @@ __all__ = [
     "ChallengeMethod",
     "ToolDefinition",
     "tool_definition",
+    "decide",
+    "Decision",
+    "Hold",
     "stops",
+    "fail_mode_applies",
+    "DEFAULT_SAFE_REPLY",
+    "FirewallSessions",
+    "AsyncFirewallSessions",
+    "is_signed_session_id",
+    "check_conversation_id",
     "withheld_tool_names",
-    "NOT_AVAILABLE",
     "TOOL_DEFINITION_FINDINGS",
     "AutessaClient",
     "AsyncAutessaClient",

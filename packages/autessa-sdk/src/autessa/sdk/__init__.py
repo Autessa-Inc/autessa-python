@@ -17,9 +17,10 @@ from __future__ import annotations
 
 import sys as _sys
 
-from autessa import agents, approvals, cards, core, evals, firewall, messaging, phone, rag, redact, synth
+from autessa import agents, approvals, bank, cards, core, evals, firewall, messaging, phone, rag, redact, synth
 from autessa.agents import AgentReply, Agents, AsyncAgents, AsyncConversation, Conversation
 from autessa.approvals import Approvals, AsyncApprovals
+from autessa.bank import AsyncBank, AsyncPayments, Bank, Payments
 from autessa.cards import AsyncAutessaCards, AutessaCards, CardDetails
 from autessa.core import (
     AgentToolError,
@@ -40,14 +41,22 @@ from autessa.core import (
     verify_webhook,
 )
 from autessa.evals import AsyncEvals, Evals
-from autessa.firewall import AsyncFirewall, Firewall, InspectResult, stops, withheld_tool_names
+from autessa.firewall import (
+    AsyncFirewall,
+    Firewall,
+    InspectResult,
+    decide,
+    fail_mode_applies,
+    stops,
+    withheld_tool_names,
+)
 from autessa.messaging import AsyncMessaging, Messaging
 from autessa.phone import AsyncPhone, Phone
 from autessa.rag import AsyncRag, Rag
 from autessa.redact import AsyncRedact, Redact
 from autessa.synth import AsyncSynth, Synth
 
-__version__ = "0.1.1"
+__version__ = "0.2.0"
 
 #: The feature modules, also importable as ``autessa.sdk.<name>``.
 FEATURES = {
@@ -59,6 +68,7 @@ FEATURES = {
     "phone": phone,
     "evals": evals,
     "approvals": approvals,
+    "bank": bank,
     "cards": cards,
     "agents": agents,
     "synth": synth,
@@ -78,6 +88,7 @@ __all__ = [
     "phone",
     "evals",
     "approvals",
+    "bank",
     "cards",
     "agents",
     "synth",
@@ -85,7 +96,9 @@ __all__ = [
     "Firewall",
     "AsyncFirewall",
     "InspectResult",
+    "decide",
     "stops",
+    "fail_mode_applies",
     "withheld_tool_names",
     "Redact",
     "AsyncRedact",
@@ -99,6 +112,10 @@ __all__ = [
     "AsyncEvals",
     "Approvals",
     "AsyncApprovals",
+    "Bank",
+    "AsyncBank",
+    "Payments",
+    "AsyncPayments",
     "AutessaCards",
     "AsyncAutessaCards",
     "CardDetails",

@@ -12,6 +12,8 @@ import re
 from collections.abc import Iterator, Mapping, Sequence
 from typing import Any, Literal
 
+from pydantic import BaseModel, ConfigDict, Field
+
 from autessa.core import SyncFeature, path, wait_until
 # The deploy API's own response shapes (the spec also keeps older draft shapes under Deploy* names).
 from autessa.core.models import DeploymentResponse as Deployment
@@ -33,6 +35,10 @@ __all__ = [
     "apply_key",
     "deploy_source_headers",
     "DeploySource",
+    "ListingRelease",
+    "PublishResponse",
+    "RELEASES",
+    "check_publish_options",
 ]
 
 #: Where a deploy comes from. ``PIPELINE`` is the platform's own and is never sent by a library.
@@ -181,6 +187,38 @@ def _body(
     if allow_destructive:
         body["allowDestructive"] = True
     return body
+
+
+#: How a published Marketplace version is released: a private draft, shown to the company, or submitted for review.
+ListingRelease = Literal["draft", "company", "review"]
+RELEASES: tuple[ListingRelease, ...] = ("draft", "company", "review")
+_VERSION = re.compile(r"^\d{1,6}\.\d{1,6}\.\d{1,6}$")
+
+
+def check_publish_options(*, version: str | None = None, release: str | None = None) -> None:
+    """Refuse, before any request, a ``release`` or ``version`` the server would refuse."""
+    if release is not None and release not in RELEASES:
+        raise ValueError(f'release must be draft, company or review, not "{release}".')
+    if version is not None and not _VERSION.match(version):
+        raise ValueError(f'version must look like 1.2.0, not "{version}".')
+
+
+class PublishResponse(BaseModel):
+    """What ``POST /clients/deploy/marketplace/publish`` returns."""
+
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    template_id: str | None = Field(None, alias="templateId")
+    slug: str | None = None
+    version: str | None = None
+    #: The listing was created by this publish (the first one).
+    created: bool | None = None
+    #: The listing already had this version: nothing changed.
+    unchanged: bool | None = None
+    release: str | None = None
+    review_status: str | None = Field(None, alias="reviewStatus")
+    deployment_id: str | None = Field(None, alias="deploymentId")
+    resource_count: int | None = Field(None, alias="resourceCount")
+    warnings: list[str] | None = None
 
 
 #: Names the tenant a deploy request means to change. The server refuses the request, before changing
@@ -414,6 +452,47 @@ class DeployClient(SyncFeature):
             body["toDeploymentId"] = to_deployment_id
         return DeployApplyResponse.model_validate(
             self._request("POST", "/clients/deploy/rollback", json=body, headers=deploy_source_headers(self.source))
+        )
+
+    def publish(
+        self,
+        stage: str,
+        listing: Mapping[str, Any],
+        *,
+        project: str | None = None,
+        version: str | None = None,
+        changelog: str | None = None,
+        release: ListingRelease | None = None,
+        notes: str | None = None,
+    ) -> PublishResponse:
+        """Publish what ``stage`` has deployed as a version of the company's Marketplace listing. Needs scope
+        MARKETPLACE_PUBLISH ("Publish to Marketplace").
+
+        ``listing`` is the listing's fields as the API takes them (``slug`` required; ``name``, ``description``,
+        ``longDescription``, ``tags``, ``thumbnailUrl``, ``previewImageUrls``, ``audience``): the listing is
+        created the first time, then gets a new version each time. ``version`` looks like ``1.2.0`` (default
+        1.0.0, then the next patch); ``release`` is ``draft`` (default), ``company`` or ``review``; ``notes`` are
+        for the reviewers. Most people use :func:`autessa.cdk.marketplace.publish`, which reads
+        ``autessa.listing.yaml``.
+        """
+        check_publish_options(version=version, release=release)
+        if not listing.get("slug"):
+            raise ValueError("The listing needs a slug.")
+        body: dict[str, Any] = {"stage": stage}
+        if project:
+            body["project"] = project
+        body.update({k: v for k, v in listing.items() if v is not None})
+        if version:
+            body["version"] = version
+        if changelog:
+            body["changelog"] = changelog
+        body["release"] = (release or "draft").upper()
+        if notes:
+            body["submissionNotes"] = notes
+        return PublishResponse.model_validate(
+            self._request(
+                "POST", "/clients/deploy/marketplace/publish", json=body, headers=deploy_source_headers(self.source)
+            )
         )
 
     def export(

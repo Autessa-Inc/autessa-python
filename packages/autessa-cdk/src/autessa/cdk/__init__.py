@@ -4,7 +4,7 @@
 test them locally, then deploy them to one or many tenants with ``autessa-cdk``.
 """
 
-__version__ = "0.1.1"
+__version__ = "0.2.0"
 
 from .constructs import (  # noqa: E402
     LEVELS,
@@ -47,10 +47,12 @@ from .deploy import (  # noqa: E402
     DeployClient,
     DeploySource,
     DestructiveNotAllowedError,
+    PublishResponse,
     PurchaseNotAllowedError,
     WidensAccessError,
     deploy_source_headers,
 )
+from .marketplace import ListingError, ListingFile, ListingRelease, load_listing, publish  # noqa: E402
 from .diff import (  # noqa: E402
     adopted,
     cost_bearing,
@@ -114,6 +116,12 @@ __all__ = [
     "DeployClient",
     "DeploySource",
     "deploy_source_headers",
+    "publish",
+    "PublishResponse",
+    "load_listing",
+    "ListingFile",
+    "ListingRelease",
+    "ListingError",
     "WidensAccessError",
     "PurchaseNotAllowedError",
     "AdoptNotAllowedError",

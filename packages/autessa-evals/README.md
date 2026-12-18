@@ -73,7 +73,8 @@ evals.simulate(target=target, languages=["en", "es"], multi_turn=True)
 - `grade(agent_instructions, turns, expected_outcome=, external_id=)`
 - `create_job(transcripts, webhook_url=)`: grade many in the background. Keep `webhook_secret`
   and check the webhook with `verify_webhook`.
-- `get_job`, `list_jobs`, `list_job_items`, `wait_for_job`, `get_item`, `get_item_by_external_id`
+- `grade_all(transcripts)`: grade many, wait, and get `job` and every finished item (`items`) in the order submitted.
+- `get_job`, `list_jobs`, `list_job_items`, `wait_for_job`, `get_item`, `wait_for_item`, `get_item_by_external_id`
 - `simulate(...)` waits and returns the scorecard; `start_simulation`, `get_simulation` and
   `wait_for_simulation` do it in steps.
 - `ATTACK_CATEGORIES` lists the attack packs.

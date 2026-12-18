@@ -2,9 +2,13 @@
 
 All notable changes to this package are listed here. This project uses semantic versioning.
 
-## 0.1.1 (unreleased)
+## 0.2.0 (unreleased)
 
 - No code changes. Released together with the other packages in this repo.
+
+## 0.1.1
+
+- `row_text`: the text of a row's text columns.
 
 ## 0.1.0
 

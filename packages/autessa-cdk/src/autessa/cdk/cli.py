@@ -1,6 +1,6 @@
 # Copyright 2026 Autessa, Inc.
 # SPDX-License-Identifier: Apache-2.0
-"""``autessa-cdk``: build, diff, deploy, roll back, list and pull Autessa projects.
+"""``autessa-cdk``: build, diff, deploy, roll back, list, pull and publish Autessa projects.
 
 Run ``autessa-cdk --help`` or ``autessa-cdk <command> --help``.
 """
@@ -26,6 +26,7 @@ from .harness import HarnessError, before_deploy, run_tests
 from .harness import chat as harness_chat
 from .harness import HARNESS_AGENT_NAME, deployed_chat
 from .harness import dev as harness_dev
+from .marketplace import RELEASES, publish
 from .scaffold import TEMPLATES, ScaffoldError, init_project
 from .stages import Stage, StageError, load_stages
 from .build import (
@@ -399,6 +400,33 @@ def cmd_pull(ctx: _Ctx) -> int:
     return EXIT_OK
 
 
+def cmd_publish(ctx: _Ctx) -> int:
+    args = ctx.args
+    try:
+        stage, result = publish(
+            ctx.root,
+            stage=args.stage,
+            version=args.listing_version,
+            changelog=args.changelog,
+            release=args.release,
+            notes=args.notes,
+            client_factory=ctx.factory,
+        )
+    except ValueError as exc:  # a missing or wrong listing (ListingError), stage, version or release
+        ctx.warn(f"Error: {exc}")
+        return EXIT_ERROR
+    if args.json:
+        data = {"stage": stage.label, **result.model_dump(by_alias=True, exclude_none=True, mode="json")}
+        ctx.say(json.dumps(data, indent=2))
+        return EXIT_OK
+    what = "already has" if result.unchanged else "created with" if result.created else "published"
+    status = f" ({result.review_status})" if result.review_status else ""
+    ctx.say(f"{stage.label} -> {result.slug} {what} version {result.version}{status}")
+    for w in result.warnings or []:
+        ctx.warn(f"warning: {w}")
+    return EXIT_OK
+
+
 MODEL_CHOICES = ("autessa", "stub")
 
 
@@ -522,6 +550,20 @@ def _parser() -> argparse.ArgumentParser:
     pl.add_argument("--include", default="source,apps", help="What to download (default: source,apps).")
     pl.add_argument("--force", action="store_true", help="Replace existing files.")
     pl.set_defaults(func=cmd_pull)
+
+    pb = sub.add_parser("publish", help="Publish what the stage has deployed to the Marketplace, as the listing in "
+                                         "autessa.listing.yaml (created the first time, then a new version each time). "
+                                         "Needs the stage's deploy key with \"Publish to Marketplace\".")
+    common(pb)
+    pb.add_argument("--listing-version", help="The version, e.g. 1.2.0 (default 1.0.0, then the next patch); "
+                                              "one the listing already has changes nothing.")
+    pb.add_argument("--changelog", help="What changed in this version.")
+    pb.add_argument("--release", choices=RELEASES,
+                    help="draft (default, private to your company's listing editors), company (shown to your company) "
+                         "or review (submitted; public listings wait for Autessa's review).")
+    pb.add_argument("--notes", help="With --release review: notes for the reviewers.")
+    pb.add_argument("--json", action="store_true", help="Print the result as JSON.")
+    pb.set_defaults(func=cmd_publish)
     return p
 
 

@@ -118,3 +118,29 @@ async def test_async_phone(opts):
         assert (await p.setup_assistant(agent_id="ag_1")).number_id == "num_1"
         assert (await p.connect_external_agent("num_1", "wss://a.example.com")).number_id == "num_1"
         assert [n.number_id async for n in p.list_numbers()] == ["num_1"]
+
+
+async def test_message_handler_routes_each_event():
+    seen = []
+
+    async def on_prompt(m):
+        seen.append(("prompt", m["text"]))
+
+    handle = protocol.message_handler(
+        on_start=lambda m: seen.append(("start", m["callId"])),
+        on_prompt=on_prompt,
+        on_transfer_not_allowed=lambda m: seen.append(("refused", m["code"])),
+        on_error=lambda m: seen.append(("error", m["code"])),
+    )
+    assert (await handle('{"event":"start","callId":"c1"}'))["callId"] == "c1"
+    await handle({"event": "prompt", "text": "hi"})
+    await handle({"event": "error", "code": "TRANSFER_NOT_ALLOWED"})
+    await handle({"event": "error", "code": "OTHER"})
+    await handle({"event": "dtmf", "digit": "1"})  # no callback: ignored
+    assert seen == [("start", "c1"), ("prompt", "hi"), ("refused", "TRANSFER_NOT_ALLOWED"), ("error", "OTHER")]
+
+
+async def test_a_refused_transfer_goes_to_on_error_without_its_own_callback():
+    seen = []
+    await protocol.message_handler(on_error=seen.append)({"event": "error", "code": "TRANSFER_NOT_ALLOWED"})
+    assert len(seen) == 1

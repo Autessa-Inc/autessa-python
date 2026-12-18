@@ -12,17 +12,21 @@ It reads ``openapi/autessa-openapi.json`` and writes:
   for every schema (made with datamodel-code-generator).
 * ``packages/autessa-core/src/autessa/core/_generated/operations.py``: every
   operation's method, path and tags.
+* ``packages/autessa-core/src/autessa/core/_generated/firewall_actions.py``: what
+  each firewall action does at each phase, and the fixed texts.
 * ``packages/autessa-cdk/src/autessa/cdk/schema/manifest_v2.schema.json``: the
   Manifest v2 JSON Schema the Autessa CDK validates against.
 
 To update the spec, copy the new ``autessa-openapi.json`` into ``openapi/`` and
-run this script again.
+run this script again. ``--check`` also fails when the
+committed files differ from what the spec generates.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import pprint
 import subprocess
 import sys
 import tempfile
@@ -82,12 +86,53 @@ def normalize_ids(node):
     return node
 
 
+def open_firewall_answers(spec: dict) -> dict:
+    """Let every fixed-choice field of a firewall answer be any string.
+
+    A newer server can send a value this version doesn't know (an action, an instruction type). It must reach the
+    client, which stops the step, and not fail while it is being read. Schemas a request uses stay as they are.
+    """
+    schemas = spec["components"]["schemas"]
+
+    def closure(start: set[str]) -> set[str]:
+        seen, todo = set(start), list(start)
+        while todo:
+            found: set[str] = set()
+            _collect_refs(schemas.get(todo.pop(), {}), found)
+            todo.extend(found - seen)
+            seen |= found
+        return seen
+
+    answers = {name for name in schemas if name.startswith("Firewall") and name.endswith("Response")}
+    requests: set[str] = set()
+    for path, item in spec["paths"].items():
+        for method in METHODS:
+            op = item.get(method) or {}
+            _collect_refs([op.get("requestBody"), op.get("parameters")], requests)
+            if path.startswith("/clients/aaf/"):
+                _collect_refs(op.get("responses"), answers)
+
+    def strip(node) -> None:
+        if isinstance(node, dict):
+            if isinstance(node.get("enum"), list) and node.get("type") == "string":
+                del node["enum"]
+            for value in node.values():
+                strip(value)
+        elif isinstance(node, list):
+            for value in node:
+                strip(value)
+
+    for name in closure(answers) - closure(requests):
+        strip(schemas.get(name))
+    return spec
+
+
 def generate_models(spec_path: Path, out_file: Path) -> None:
     """Run datamodel-code-generator on the spec (with id fields normalized)."""
     out_file.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         tmp_out = Path(tmp) / "models.py"
-        spec = normalize_ids(json.loads(spec_path.read_text(encoding="utf-8")))
+        spec = open_firewall_answers(normalize_ids(json.loads(spec_path.read_text(encoding="utf-8"))))
         spec_path = Path(tmp) / "autessa-openapi.json"
         spec_path.write_text(json.dumps(spec), encoding="utf-8")
         cmd = [
@@ -163,6 +208,32 @@ def generate_operations(spec: dict, out_file: Path) -> None:
     text.append("}")
     text.append("")
     text.append(f"SPEC_VERSION = {spec['info']['version']!r}")
+    out_file.write_text("\n".join(text) + "\n", encoding="utf-8")
+
+
+def generate_firewall_actions(spec: dict, out_file: Path) -> None:
+    """Write the published table of what each firewall action does at each phase."""
+    table = spec["x-autessa-firewall-actions"]
+    phases = {
+        phase: {
+            action: {k: cell[k] for k in ("instructions", "actsAs") if k in cell}
+            for action, cell in row["actions"].items()
+        }
+        for phase, row in table["phases"].items()
+    }
+    text = [
+        HEADER,
+        "from __future__ import annotations",
+        "",
+        "from typing import Any",
+        "",
+        "#: The fixed texts. ``safeReply`` describes itself: the server sends the real one.",
+        "FIREWALL_ACTION_TEXTS: dict[str, str] = " + pprint.pformat(table["texts"], width=110, sort_dicts=False),
+        "",
+        "#: phase -> action -> its ``instructions``, or the action it ``actsAs``. ``textKey`` names one of the texts.",
+        "FIREWALL_ACTION_TABLE: dict[str, dict[str, dict[str, Any]]] = "
+        + pprint.pformat(phases, width=110, sort_dicts=False),
+    ]
     out_file.write_text("\n".join(text) + "\n", encoding="utf-8")
 
 
@@ -248,15 +319,23 @@ def generate_manifest_schema(spec: dict, out_file: Path) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--skip-models", action="store_true", help="Only write operations and the manifest schema.")
+    parser.add_argument("--check", action="store_true", help="Fail when the committed files are out of date.")
     args = parser.parse_args()
     spec = _load_spec()
     if not args.skip_models:
         generate_models(SPEC, CORE_GEN / "models.py")
     generate_operations(spec, CORE_GEN / "operations.py")
+    generate_firewall_actions(spec, CORE_GEN / "firewall_actions.py")
     init = CORE_GEN / "__init__.py"
     init.write_text(HEADER + '"""Code generated from the OpenAPI spec."""\n', encoding="utf-8")
     generate_manifest_schema(spec, CDK_SCHEMA / "manifest_v2.schema.json")
     print(f"Generated from {SPEC.relative_to(ROOT)} (version {spec['info']['version']}).")
+    if args.check:
+        paths = [str(CORE_GEN), str(CDK_SCHEMA)]
+        subprocess.run(["git", "add", "--intent-to-add", *paths], cwd=ROOT, check=True)
+        if subprocess.run(["git", "diff", "--exit-code", "--stat", "--", *paths], cwd=ROOT).returncode:
+            print("The generated files were out of date. Commit the changes this run made.", file=sys.stderr)
+            return 1
     return 0
 
 

@@ -17,6 +17,7 @@ from autessa.cdk import (
     ConstructError,
     DeployClient,
     Grant,
+    ListingError,
     Project,
     Role,
     StageError,
@@ -27,8 +28,10 @@ from autessa.cdk import (
     format_diff,
     company_role,
     group,
+    load_listing,
     load_stages,
     member,
+    publish,
     resolve_variables,
     build,
     validate_manifest,
@@ -661,6 +664,107 @@ def test_cli_rollback_and_deployments(project_dir, monkeypatch):
     assert run(["deployments", "--stage", "dev", "--dir", str(project_dir)], out=out, err=io.StringIO(), client_factory=_factory) == 0
     assert "dep_2" in out.getvalue() and "dep_1" in out.getvalue()
     assert lst.calls[0].request.url.params["stage"] == "dev"
+
+
+@respx.mock
+def test_publish_sends_the_stage_and_the_listing_with_the_stage_key(project_dir, monkeypatch):
+    monkeypatch.setenv("AUTESSA_DEPLOY_KEY_PROD", "dk_prod")
+    monkeypatch.setenv("GITHUB_ACTIONS", "false")
+    (project_dir / "autessa.listing.yaml").write_text(
+        "slug: support-desk\nname: Support desk\ntags: [support]\nthumbnail: https://img.example.test/c.png\naudience: ORGANIZATION\n",
+        encoding="utf-8",
+    )
+    route = respx.post(f"{BASE}/clients/deploy/marketplace/publish").mock(
+        return_value=httpx.Response(
+            200, json={"templateId": "tpl1", "slug": "support-desk", "version": "1.2.0", "created": True, "reviewStatus": "PENDING_REVIEW"}
+        )
+    )
+    stage, result = publish(
+        project_dir, stage="prod", version="1.2.0", changelog="New tools", release="review", notes="Please look",
+        client_factory=_factory,
+    )
+    assert stage.name == "prod"
+    assert result.created is True and result.review_status == "PENDING_REVIEW"
+    assert route.call_count == 1
+    req = route.calls.last.request
+    assert req.headers["Authorization"] == "dk_prod"
+    assert req.headers["X-Autessa-Deploy-Source"] == "CLI"
+    assert json.loads(req.content) == {
+        "stage": "prod", "project": "order-desk", "slug": "support-desk", "name": "Support desk", "tags": ["support"],
+        "thumbnailUrl": "https://img.example.test/c.png", "audience": "ORGANIZATION", "version": "1.2.0",
+        "changelog": "New tools", "release": "REVIEW", "submissionNotes": "Please look",
+    }
+
+
+@respx.mock
+def test_publish_refuses_what_the_server_would_refuse_before_any_call(project_dir, monkeypatch):
+    monkeypatch.setenv("AUTESSA_DEPLOY_KEY_PROD", "dk_prod")
+    route = respx.post(f"{BASE}/clients/deploy/marketplace/publish").mock(return_value=httpx.Response(500, json={}))
+    listing = project_dir / "autessa.listing.yaml"
+    with pytest.raises(ListingError, match="No autessa.listing.yaml"):
+        publish(project_dir, stage="prod", client_factory=_factory)
+    listing.write_text("slug: Bad Slug\n", encoding="utf-8")
+    with pytest.raises(ListingError, match="slug must be"):
+        publish(project_dir, stage="prod", client_factory=_factory)
+    listing.write_text("slug: ok-slug\nprice: 5\n", encoding="utf-8")
+    with pytest.raises(ListingError, match='unknown field "price"'):
+        load_listing(project_dir)
+    listing.write_text("slug: ok-slug\ntags: support\n", encoding="utf-8")
+    with pytest.raises(ListingError, match="tags must be a list of strings"):
+        load_listing(project_dir)
+    listing.write_text("slug: ok-slug\naudience: EVERYONE\n", encoding="utf-8")
+    with pytest.raises(ListingError, match="audience must be"):
+        load_listing(project_dir)
+    listing.write_text("slug: ok-slug\n", encoding="utf-8")
+    with pytest.raises(StageError, match="one --stage"):
+        publish(project_dir, stage="customers", client_factory=_factory)
+    with pytest.raises(ValueError, match="version must look like"):
+        publish(project_dir, stage="prod", version="v2", client_factory=_factory)
+    with pytest.raises(ValueError, match="release must be"):
+        publish(project_dir, stage="prod", release="public", client_factory=_factory)  # type: ignore[arg-type]
+    assert route.call_count == 0
+
+
+@respx.mock
+def test_cli_publish(project_dir, monkeypatch):
+    monkeypatch.setenv("AUTESSA_DEPLOY_KEY_DEV", "dk_dev")
+    (project_dir / "autessa.listing.yml").write_text("slug: order-desk\nname: Order desk\n", encoding="utf-8")
+    route = respx.post(f"{BASE}/clients/deploy/marketplace/publish").mock(
+        return_value=httpx.Response(
+            200, json={"slug": "order-desk", "version": "1.0.1", "release": "DRAFT", "warnings": ["No thumbnail."]}
+        )
+    )
+    out, err = io.StringIO(), io.StringIO()
+    assert run(["publish", "--stage", "dev", "--dir", str(project_dir), "--changelog", "Faster"], out=out, err=err, client_factory=_factory) == 0
+    assert out.getvalue().strip() == "dev -> order-desk published version 1.0.1"
+    assert "warning: No thumbnail." in err.getvalue()
+    body = json.loads(route.calls.last.request.content)
+    assert body == {"stage": "dev", "project": "order-desk", "slug": "order-desk", "name": "Order desk", "changelog": "Faster", "release": "DRAFT"}
+    out = io.StringIO()
+    args = ["publish", "--stage", "dev", "--dir", str(project_dir), "--listing-version", "1.0.1", "--release", "company", "--json"]
+    assert run(args, out=out, err=io.StringIO(), client_factory=_factory) == 0
+    assert json.loads(out.getvalue())["stage"] == "dev"
+    assert json.loads(route.calls.last.request.content)["release"] == "COMPANY"
+    # Refusals before any request: a fanout group, a bad version, an unknown release (a usage error).
+    sent = route.call_count
+    err = io.StringIO()
+    assert run(["publish", "--stage", "customers", "--dir", str(project_dir)], out=io.StringIO(), err=err, client_factory=_factory) == 1
+    assert "one --stage" in err.getvalue()
+    err = io.StringIO()
+    assert run(["publish", "--stage", "dev", "--dir", str(project_dir), "--listing-version", "1.2"], out=io.StringIO(), err=err, client_factory=_factory) == 1
+    assert "version must look like 1.2.0" in err.getvalue()
+    assert run(["publish", "--stage", "dev", "--dir", str(project_dir), "--release", "public"], out=io.StringIO(), err=io.StringIO(), client_factory=_factory) == 2
+    assert route.call_count == sent
+    # The server answers that the listing already has the version.
+    route.mock(return_value=httpx.Response(200, json={"slug": "order-desk", "version": "1.0.1", "unchanged": True}))
+    out = io.StringIO()
+    assert run(["publish", "--stage", "dev", "--dir", str(project_dir), "--listing-version", "1.0.1"], out=out, err=io.StringIO(), client_factory=_factory) == 0
+    assert "order-desk already has version 1.0.1" in out.getvalue()
+    # A refused request (no MARKETPLACE_PUBLISH scope) is exit 1.
+    route.mock(return_value=httpx.Response(403, json={"errors": ["Missing scope MARKETPLACE_PUBLISH"]}))
+    err = io.StringIO()
+    assert run(["publish", "--stage", "dev", "--dir", str(project_dir)], out=io.StringIO(), err=err, client_factory=_factory) == 1
+    assert "Autessa error" in err.getvalue()
 
 
 @respx.mock

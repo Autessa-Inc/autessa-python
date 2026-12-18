@@ -76,3 +76,24 @@ def test_approvals_is_not_an_agent_tools_list(opts):
     respx.get(f"{BASE}/clients/agent-tools").mock(return_value=httpx.Response(200, json={"tools": [{"name": "get_approval", "description": "d", "inputSchema": {}, "source": "BUILTIN"}]}))
     assert [t.name for t in approvals.tools.list()] == ["get_approval"]
     assert "(approvals)" in respx.calls.last.request.headers["User-Agent"]
+
+
+@respx.mock
+def test_request_and_wait_in_one_call(opts):
+    req = respx.post(f"{BASE}/clients/agent-tools/request_approval/invoke").mock(
+        return_value=httpx.Response(200, json={"output": {"approvalId": "apr_1"}, "isError": False})
+    )
+    respx.post(f"{BASE}/clients/agent-tools/get_approval/invoke").mock(side_effect=[_decision("PENDING"), _decision("APPROVED", "Dana")])
+    decision = Approvals(**opts).request_and_wait("Refund?", timeout=900)
+    assert (decision.decision, decision.by) == ("APPROVED", "Dana")
+    assert json.loads(req.calls.last.request.content)["input"] == {"title": "Refund?", "timeoutSec": 900}
+
+
+@respx.mock
+async def test_async_request_and_wait(opts):
+    respx.post(f"{BASE}/clients/agent-tools/request_approval/invoke").mock(
+        return_value=httpx.Response(200, json={"output": {"approvalId": "apr_1"}, "isError": False})
+    )
+    respx.post(f"{BASE}/clients/agent-tools/get_approval/invoke").mock(return_value=_decision("DENIED"))
+    async with AsyncApprovals(**opts) as a:
+        assert (await a.request_and_wait("Refund?")).decision == "DENIED"

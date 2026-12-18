@@ -12,10 +12,11 @@ from ._agents import (
     AsyncConversation,
     Conversation,
     ConversationStatus,
+    OutputMode,
     Upload,
 )
 
-__version__ = "0.1.1"
+__version__ = "0.2.0"
 
 __all__ = [
     "Agents",
@@ -26,6 +27,7 @@ __all__ = [
     "AgentError",
     "Upload",
     "ConversationStatus",
+    "OutputMode",
     "AutessaClient",
     "AsyncAutessaClient",
     "AutessaError",

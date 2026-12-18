@@ -644,7 +644,8 @@ def charge_saved_method_tool(
 FIREWALL_POLICY_SETTINGS: tuple[str, ...] = (
     "agentSetting", "anomaly", "callerId", "challenge", "checkToolResults", "disclosure", "egressAllowlist", "failMode",
     "injectionThreshold", "judgeEnabled", "maxRowsReadPerRun", "mode", "profile", "rules", "safeReply",
-    "socialEngineering", "toolAllowlist", "toolDefinitions", "voiceAuthenticity", "watermark", "wordOfDay",
+    "scanEveryToolCall", "sensitiveDataOut", "session", "socialEngineering", "toolAllowlist", "toolDefinitions",
+    "toolResults", "voiceAuthenticity", "watermark", "wordOfDay",
 )
 
 

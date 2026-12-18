@@ -2,9 +2,14 @@
 
 All notable changes to this package are listed here. This project uses semantic versioning.
 
-## 0.1.1 (unreleased)
+## 0.2.0 (unreleased)
 
 - No code changes. Released together with the other packages in this repo.
+
+## 0.1.1
+
+- `external_id` and `metadata` now reach the agent's tools, as environment variables sent with the first message. Before, they were dropped.
+- `environment_variables` and `output_mode` on `start` and `send`.
 
 ## 0.1.0
 

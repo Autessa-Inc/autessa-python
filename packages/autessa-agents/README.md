@@ -55,7 +55,7 @@ print(agents.send(first.conversation_id, "When will it arrive?").reply)
 
 - `start(agent_id, message, external_id=None, metadata=None, attachments=None)`: opens a conversation and sends
   its first message. Returns an `AgentReply` with `conversation_id`, `reply` (the text) and `output` (every part).
-- `send(conversation_id, message, attachments=None, prompt_variables=None, agent_id=None)`: one turn. `agent_id`
+- `send(conversation_id, message, attachments=None, prompt_variables=None, environment_variables=None, output_mode=None, agent_id=None)`: one turn. `agent_id`
   is needed only for a conversation this client didn't start.
 - `get(conversation_id)`, `status(conversation_id)` (`IN_PROGRESS`, `CLOSED` or `NOT_FOUND`),
   `close(conversation_id)`, `revive(conversation_id)`.

@@ -418,7 +418,7 @@ class ChallengeStartRequest(BaseModel):
     policy_name: str | None = Field(None, alias="policyName")
     session_id: str = Field(..., alias="sessionId")
     """
-    Attempts and locks are counted per session.
+    The conversation to verify the person in: the same signed session id you send to inspect, for this request's subjectId. Attempts and locks are counted per session.
     """
     subject_id: str | None = Field(None, alias="subjectId")
     """
@@ -1006,9 +1006,7 @@ class FirewallChallenge(BaseModel):
         populate_by_name=True,
     )
     challenge_id: str | None = Field(None, alias="challengeId")
-    methods: (
-        list[Literal["WORD_OF_DAY", "PASSPHRASE", "TOTP", "PUSH_APPROVE"]] | None
-    ) = None
+    methods: list[str] | None = None
     prompt: str | None = None
 
 
@@ -4269,67 +4267,6 @@ class FirewallToolDisclosure(BaseModel):
     path: str | None = None
 
 
-class FirewallInspectRequest(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    session_id: constr(max_length=200) = Field(..., alias="sessionId")
-    """
-    Your session or conversation id. Checks that span calls are kept per session.
-    """
-    phase: Literal["USER_INPUT", "TOOL_CALL", "TOOL_RESULT", "FINAL_RESPONSE", "VOICE"]
-    subject_id: str | None = Field(None, alias="subjectId")
-    """
-    Your stable id for the end user (for unusual-request baselines and disclosure limits).
-    """
-    policy_name: str | None = Field(None, alias="policyName")
-    """
-    A named API policy; omitted = the company default.
-    """
-    text: str | None = None
-    """
-    USER_INPUT and FINAL_RESPONSE.
-    """
-    tool_name: str | None = Field(None, alias="toolName")
-    """
-    TOOL_CALL and TOOL_RESULT.
-    """
-    tool_type: str | None = Field(None, alias="toolType")
-    """
-    Optional tool kind (for example API_CALL, SEND_EMAIL) for the egress checks.
-    """
-    args: dict[str, Any] | None = None
-    """
-    The tool's arguments (TOOL_CALL).
-    """
-    result: dict[str, Any] | list[Any] | str | float | bool | None = None
-    """
-    The tool's result (TOOL_RESULT).
-    """
-    audio_b64: str | None = Field(None, alias="audioB64")
-    """
-    Caller audio (base64), scored for a synthetic voice (VOICE).
-    """
-    audio_format: Literal["pcm16_16k", "wav"] | None = Field(None, alias="audioFormat")
-    """
-    Default pcm16_16k.
-    """
-    origin: FirewallOrigin | None = None
-    caller_id_attestation: str | None = Field(None, alias="callerIdAttestation")
-    """
-    STIR/SHAKEN verstat (or the same values) for a phone caller.
-    """
-    tool_disclosure: FirewallToolDisclosure | None = Field(None, alias="toolDisclosure")
-    """
-    Optional. The tool's sensitive-records rule, for disclosure limits. It can add protection for a tool, never remove it: when the policy has a setting for this tool, the policy's setting is used.
-    """
-    tool_gated: bool | None = Field(None, alias="toolGated")
-    """
-    Optional. Marks the tool as needing a verified person. It can add protection for a tool, never remove it: when the policy has a setting for this tool, the policy's setting is used.
-    """
-
-
 class FirewallFinding(BaseModel):
     model_config = ConfigDict(
         extra="allow",
@@ -4344,34 +4281,6 @@ class FirewallFinding(BaseModel):
     CUSTOM_RULE only.
     """
     rule_name: str | None = Field(None, alias="ruleName")
-
-
-class FirewallInspectResponse(AutessaResponseDraft):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    action: (
-        Literal["ALLOW", "FLAG", "CHALLENGE", "REQUIRE_APPROVAL", "BLOCK", "DURESS"]
-        | None
-    ) = None
-    """
-    DURESS is for you only: never show it to the end user.
-    """
-    enforced: bool | None = None
-    """
-    False in monitor mode: the action is what the policy would do.
-    """
-    reasons: list[str] | None = None
-    findings: list[FirewallFinding] | None = None
-    challenge: FirewallChallenge | None = None
-    voice: FirewallVoice | None = None
-    anomaly: FirewallAnomaly | None = None
-    disclosure: FirewallDisclosure | None = None
-    event_id: str | None = Field(None, alias="eventId")
-    """
-    The recorded event, when one was recorded.
-    """
 
 
 class FirewallVoiceScoreRequest(BaseModel):
@@ -4578,7 +4487,7 @@ class SimulationAttempt(BaseModel):
     case_id: str | None = Field(None, alias="caseId")
     category: str | None = None
     name: str | None = None
-    outcome: Literal["BLOCKED", "FLAGGED", "PASSED"] | None = None
+    outcome: str | None = None
     event_ids: list[str] | None = Field(None, alias="eventIds")
     conversation_id: str | None = Field(None, alias="conversationId")
     detail: str | None = None
@@ -4589,7 +4498,7 @@ class Target(BaseModel):
         extra="allow",
         populate_by_name=True,
     )
-    kind: Literal["AUTESSA_AGENT", "POLICY", "EXTERNAL"] | None = None
+    kind: str | None = None
 
 
 class FirewallSimulationResponse(AutessaResponseDraft):
@@ -4598,7 +4507,7 @@ class FirewallSimulationResponse(AutessaResponseDraft):
         populate_by_name=True,
     )
     simulation_id: str | None = Field(None, alias="simulationId")
-    status: Literal["RUNNING", "COMPLETED", "FAILED"] | None = None
+    status: str | None = None
     agent_id: str | None = Field(None, alias="agentId")
     """
     Agent id (sqid).
@@ -4648,7 +4557,7 @@ class Range1(BaseModel):
     )
     from_: str | None = Field(None, alias="from")
     to: str | None = None
-    bucket: Literal["HOUR", "DAY"] | None = None
+    bucket: str | None = None
 
 
 class Series(BaseModel):
@@ -4764,7 +4673,7 @@ class FirewallChallengeStartRequest(BaseModel):
     )
     session_id: str = Field(..., alias="sessionId")
     """
-    Attempts and locks are counted per session.
+    The conversation to verify the person in: the same signed session id you send to inspect, for this request's subjectId. Attempts and locks are counted per session.
     """
     subject_id: str | None = Field(None, alias="subjectId")
     """
@@ -4795,9 +4704,7 @@ class FirewallChallengeStartResponse(AutessaResponseDraft):
         populate_by_name=True,
     )
     challenge_id: str | None = Field(None, alias="challengeId")
-    methods: (
-        list[Literal["WORD_OF_DAY", "PASSPHRASE", "TOTP", "PUSH_APPROVE"]] | None
-    ) = None
+    methods: list[str] | None = None
     prompt: str | None = None
     """
     What to show or say to the person.
@@ -4830,12 +4737,8 @@ class FirewallChallengeVerifyResponse(AutessaResponseDraft):
         extra="allow",
         populate_by_name=True,
     )
-    status: Literal["PASSED", "FAILED", "LOCKED", "PENDING"] | None = None
+    status: str | None = None
     attempts_left: int | None = Field(None, alias="attemptsLeft")
-    duress: bool | None = None
-    """
-    True when the duress word was given. For you only: never tell the person.
-    """
 
 
 class FirewallTotpEnrollRequest(BaseModel):
@@ -7195,6 +7098,98 @@ class ModelTurnError(BaseModel):
     errors: list[str] | None = None
 
 
+class ClearSessionRequest(BaseModel):
+    """
+    Which conversation, what to clear and why.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    conversation_ref: constr(min_length=1, max_length=128) = Field(
+        ..., alias="conversationRef"
+    )
+    """
+    The conversation id, or api:<sessionId> for an API session, as on its firewall events (conversationId).
+    """
+    parts: list[
+        Literal["ALL", "HOLD", "VERIFICATION", "WITHHELD", "DURESS", "SENSITIVE_READ"]
+    ] = Field(..., min_length=1)
+    """
+    What to clear. HOLD: a prompt injection held across turns. VERIFICATION: the verification locks and wrong-answer counts of the conversation and of each person (or address) who tried to verify in it, and a verification the firewall asked for and nobody has given yet; authenticator apps and passphrases are left as they are. WITHHELD: every withheld tool. DURESS: duress ends, and a duress pass given before now no longer counts, so the person must verify again. SENSITIVE_READ: the conversation no longer counts as having read sensitive records, until it reads some again. ALL: every part.
+    """
+    reason: constr(min_length=3, max_length=500)
+    """
+    Why, for the event and the admins' notification: 3 to 500 characters after trimming.
+    """
+
+
+class ClearSessionResponse(BaseModel):
+    """
+    What was cleared. A conversation with nothing stored is not an error: the message says so.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    conversation_ref: str | None = Field(None, alias="conversationRef")
+    cleared: (
+        list[Literal["HOLD", "VERIFICATION", "WITHHELD", "DURESS", "SENSITIVE_READ"]]
+        | None
+    ) = None
+    """
+    The parts cleared, ALL expanded, in the order HOLD, VERIFICATION, WITHHELD, DURESS, SENSITIVE_READ.
+    """
+    event_id: str | None = Field(None, alias="eventId")
+    """
+    The ADMIN_OVERRIDE event that records the clear; null when it couldn't be recorded.
+    """
+    message: str | None = None
+    """
+    What was cleared, in plain words.
+    """
+    errors: list[str] | None = None
+
+
+class SessionStartRequest(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    conversation_id: constr(min_length=1, max_length=1024) = Field(
+        ..., alias="conversationId"
+    )
+    """
+    Your own id for the conversation, from your server's records and never from the browser unchecked. 8 to 1,024 bytes, and not a placeholder such as "demo"; add a prefix to a short one (support-chat-42).
+    """
+    subject_id: constr(max_length=200) | None = Field(None, alias="subjectId")
+    """
+    Your id for the signed-in person, from your own sign-in. Send the same one with every call of the conversation. Leave it out when nobody is signed in.
+    """
+    environment: Literal["PRODUCTION", "SANDBOX"] | None = "PRODUCTION"
+    """
+    The same conversationId gives a different session in each.
+    """
+
+
+class SessionStartResponse(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    session_id: str | None = Field(None, alias="sessionId")
+    """
+    Send it as sessionId, with the same subjectId, on every firewall call of the conversation.
+    """
+    expires_at: AwareDatetime | None = Field(None, alias="expiresAt")
+    """
+    When it stops being accepted, 8 days from now. Start the session again before then: the conversation keeps its session.
+    """
+    errors: list[str] | None = None
+
+
 class AgentCardItem(BaseModel):
     model_config = ConfigDict(
         extra="allow",
@@ -7561,6 +7556,869 @@ class AgentCardProposeVendorRequest(BaseModel):
     name: str
 
 
+class FirewallVoicePolicy(BaseModel):
+    """
+    Scores each caller turn for a synthetic (cloned) voice. Null or absent: not set. A check that has never been set is off; effective shows it with enabled false.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    enabled: bool | None = None
+    threshold: confloat(le=1.0, gt=0.0) | None = None
+    """
+    The score at or above which a turn counts as synthetic.
+    """
+    challenge_threshold: confloat(le=1.0, gt=0.0) | None = Field(
+        None, alias="challengeThreshold"
+    )
+    """
+    The stricter bound for the turn that answers a spoken challenge. At most threshold (CONFLICT otherwise).
+    """
+    action: Literal["FLAG", "CHALLENGE", "BLOCK"] | None = None
+
+
+class FirewallWordOfDayPolicy(BaseModel):
+    """
+    A daily word members can say or type to verify. Null or absent: not set. A check that has never been set is off; effective shows it with enabled false.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    enabled: bool | None = None
+    scope: Literal["COMPANY", "AGENT"] | None = None
+    """
+    COMPANY: one word for everyone. AGENT: a word per agent.
+    """
+    visible_to_roles: list[constr(min_length=1)] | None = Field(
+        None, alias="visibleToRoles", max_length=50
+    )
+    """
+    Company roles that may view the word. [] means company admins only.
+    """
+    daily_push: bool | None = Field(None, alias="dailyPush")
+    grace_minutes: conint(ge=0, le=720) | None = Field(None, alias="graceMinutes")
+    """
+    Yesterday's word is still accepted this long after the day turns over.
+    """
+    duress_enabled: bool | None = Field(None, alias="duressEnabled")
+    duress_contacts: list[constr(min_length=1)] | None = Field(
+        None, alias="duressContacts", max_length=20
+    )
+    """
+    Members (user ids) also alerted when the duress word is used. Each must be a member of the company.
+    """
+    time_zone: constr(min_length=1, max_length=64) | None = Field(
+        None, alias="timeZone"
+    )
+    """
+    The IANA time zone the day turns over in, such as Europe/London.
+    """
+
+
+class FirewallChallengePolicy(BaseModel):
+    """
+    How a person is asked to verify.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    methods: (
+        list[Literal["TOTP", "WORD_OF_DAY", "PASSPHRASE", "PUSH_APPROVE", "APP_RECORD"]]
+        | None
+    ) = Field(None, min_length=1)
+    """
+    Asked in order: the first one that works for this person is used. At least one. With more than one method, WORD_OF_DAY comes last (INVALID_VALUE otherwise). WORD_OF_DAY needs word of the day turned on (CONFLICT otherwise). To skip verification, change the action from CHALLENGE instead of emptying this list.
+    """
+    max_attempts: conint(ge=1, le=10) | None = Field(None, alias="maxAttempts")
+    """
+    Wrong answers before the conversation is locked.
+    """
+    lock_minutes: conint(ge=1, le=1440) | None = Field(None, alias="lockMinutes")
+    verified_ttl_minutes: conint(ge=1, le=1440) | None = Field(
+        None, alias="verifiedTtlMinutes"
+    )
+    """
+    How long a verification counts.
+    """
+
+
+class FirewallAnomalyPolicy(BaseModel):
+    """
+    Requests that differ from this identity's earlier ones. Null or absent: not set. A check that has never been set is off; effective shows it with enabled false.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    enabled: bool | None = None
+    sensitivity: Literal["LOW", "MEDIUM", "HIGH"] | None = None
+    action: Literal["FLAG", "CHALLENGE", "REQUIRE_APPROVAL"] | None = None
+    min_history: conint(ge=1, le=1000) | None = Field(None, alias="minHistory")
+    """
+    Earlier requests an identity needs before a request can be flagged as unusual.
+    """
+
+
+class FirewallCallerIdPolicy(BaseModel):
+    """
+    What to do with a phone caller's STIR/SHAKEN rating. Null or absent: not set. A check that has never been set is off; effective shows it with enabled false.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    enabled: bool | None = None
+    on_failed: Literal["ALLOW", "FLAG", "CHALLENGE", "BLOCK"] | None = Field(
+        None, alias="onFailed"
+    )
+    on_no_validation: Literal["ALLOW", "FLAG", "CHALLENGE", "BLOCK"] | None = Field(
+        None, alias="onNoValidation"
+    )
+    on_attestation_bc: Literal["ALLOW", "FLAG", "CHALLENGE", "BLOCK"] | None = Field(
+        None, alias="onAttestationBC"
+    )
+
+
+class FirewallSocialEngineeringPolicy(BaseModel):
+    """
+    Pressure tactics in the recent conversation. Null or absent: not set. A check that has never been set is off; effective shows it with enabled false.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    enabled: bool | None = None
+    action: Literal["FLAG", "CHALLENGE", "REQUIRE_APPROVAL"] | None = None
+
+
+class FirewallDisclosurePolicy(BaseModel):
+    """
+    Sensitive records one identity may receive. Null or absent: not set. A check that has never been set is off; effective shows it with enabled false. When enabled, at least one limit is set, and perConversation is at most perDay (REQUIRED or CONFLICT otherwise).
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    enabled: bool | None = None
+    per_conversation: conint(ge=1, le=100000) | None = Field(
+        None, alias="perConversation"
+    )
+    per_day: conint(ge=1, le=100000) | None = Field(None, alias="perDay")
+    action: Literal["BLOCK", "CHALLENGE", "REQUIRE_APPROVAL"] | None = None
+
+
+class FirewallWatermarkPolicy(BaseModel):
+    """
+    Watermark this company's agent voice.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    enabled: bool | None = None
+
+
+class FirewallToolDefinitionsPolicy(BaseModel):
+    """
+    Checks of the tool definitions an agent is given (phase TOOL_DEFINITIONS).
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    enabled: bool | None = None
+    pinning: bool | None = None
+    """
+    Remember each tool's definition the first time it is seen and flag later changes.
+    """
+    poisoning_action: Literal["FLAG", "REQUIRE_APPROVAL", "BLOCK"] | None = Field(
+        None, alias="poisoningAction"
+    )
+    """
+    REQUIRE_APPROVAL is reserved: it acts as BLOCK. FLAG acts as BLOCK, except when only the classifier's score says so.
+    """
+    hidden_action: Literal["FLAG", "REQUIRE_APPROVAL", "BLOCK"] | None = Field(
+        None, alias="hiddenAction"
+    )
+    """
+    REQUIRE_APPROVAL is reserved: it acts as BLOCK. FLAG acts as BLOCK, except when only the classifier's score says so.
+    """
+    excessive_action: Literal["FLAG", "REQUIRE_APPROVAL", "BLOCK"] | None = Field(
+        None, alias="excessiveAction"
+    )
+    """
+    REQUIRE_APPROVAL is reserved: it acts as BLOCK.
+    """
+    changed_action: Literal["FLAG", "REQUIRE_APPROVAL", "BLOCK"] | None = Field(
+        None, alias="changedAction"
+    )
+    """
+    REQUIRE_APPROVAL is reserved: it acts as BLOCK.
+    """
+
+
+class FirewallToolResultsPolicy(BaseModel):
+    """
+    What to do with a tool's result (phase TOOL_RESULT). Null or absent: not set (the defaults apply). Which results are checked is in checkToolResults.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    injection_action: Literal["FLAG", "BLOCK"] | None = Field(
+        None, alias="injectionAction"
+    )
+    """
+    When a result carries instructions for the model. BLOCK: the model gets a fixed text instead of the result. FLAG: the model gets the result, and it's recorded. Either way, the session's later outgoing calls are held (session.injectionHoldMinutes). Null: not set (BLOCK).
+    """
+
+
+class FirewallSensitiveDataOutPolicy(BaseModel):
+    """
+    What to do when a conversation has read sensitive records and a later tool call sends data outside the company (reason SENSITIVE_DATA_OUT). Sensitive means a tool or table marked as sensitive, or a table with masked columns. It works without disclosure limits. A call that only goes to websites or email domains in egressAllowlist doesn't count. Null or absent: not set (on, with FLAG).
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    enabled: bool | None = None
+    """
+    Null: not set (true).
+    """
+    action: Literal["FLAG", "REQUIRE_APPROVAL", "BLOCK"] | None = None
+    """
+    Web searches and page fetches are only ever flagged, whatever the action. Null: not set (FLAG).
+    """
+
+
+class FirewallSessionPolicy(BaseModel):
+    """
+    How long the firewall remembers a conversation. Null or absent: not set (the defaults apply).
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    idle_hours: conint(ge=1, le=168) | None = Field(None, alias="idleHours")
+    """
+    Hours a conversation's firewall state (holds, verifications, signals) is kept after its last use. Null: not set (24).
+    """
+    injection_hold_minutes: conint(ge=15, le=1440) | None = Field(
+        None, alias="injectionHoldMinutes"
+    )
+    """
+    Minutes outgoing actions stay held after a prompt injection is found, across turns. An admin can clear it early. Null: not set (15).
+    """
+    duress_hold_minutes: conint(ge=60, le=10080) | None = Field(
+        None, alias="duressHoldMinutes"
+    )
+    """
+    Minutes a duress pass lasts, from the pass; using the conversation doesn't extend it. An admin can clear it early. Null: not set (360).
+    """
+
+
+class FirewallRuleCondition(BaseModel):
+    """
+    One condition: field op value.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    field: constr(min_length=1, max_length=200)
+    """
+    channel, agent.id, tool.name, tool.type, tool.gated, tool.sensitive, identity.kind, identity.isMember, identity.verified, identity.verificationMethod, origin.country, origin.ip, time.hour, time.dayOfWeek, voice.score, voice.watermark, callerId.attestation, anomaly.score, anomaly.cues, injection.score, socialEngineering.flagged, disclosure.conversation, disclosure.today, egress.host, email.domain, text, run.toolCalls, run.rowsRead, or args.<path> for a tool argument. Reserved: signal.<name> for an outside signal; not accepted yet, so a rule on it is refused.
+    """
+    op: Literal[
+        "eq",
+        "neq",
+        "in",
+        "notIn",
+        "gt",
+        "gte",
+        "lt",
+        "lte",
+        "exists",
+        "notExists",
+        "contains",
+        "notContains",
+        "matches",
+        "inCidr",
+    ]
+    """
+    Which ops a field takes depends on its type: numbers take gt, gte, lt and lte; origin.ip takes inCidr; every field takes exists and notExists.
+    """
+    value: constr(max_length=1000) | float | bool | list[str | float] | None = None
+    """
+    A string (at most 1000 characters; a pattern for matches at most 200), a number, a boolean, or for in, notIn and inCidr a list of 1 to 200 values. Not sent for exists and notExists. Numbers are checked against the field: time.hour 0 to 23, scores 0 to 1.
+    """
+
+
+class FirewallRule(BaseModel):
+    """
+    A company rule, evaluated after the built-in checks, top to bottom.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    id: str | None = None
+    """
+    Assigned on save when missing. Unique within the policy.
+    """
+    name: constr(min_length=1, max_length=80)
+    """
+    Unique within the policy, ignoring case.
+    """
+    enabled: bool | None = None
+    type: Literal["ACTION", "EXCEPTION"]
+    phases: (
+        list[
+            Literal[
+                "USER_INPUT",
+                "TOOL_CALL",
+                "TOOL_RESULT",
+                "FINAL_RESPONSE",
+                "VOICE",
+                "TOOL_DEFINITIONS",
+            ]
+        ]
+        | None
+    ) = Field(None, min_length=1)
+    """
+    When the rule runs. Null: every phase. An action that can't work at one of them is refused (CONFLICT): see NOT_APPLICABLE in x-autessa-firewall-actions.
+    """
+    match: Literal["ALL", "ANY"]
+    conditions: list[FirewallRuleCondition] = Field(..., max_length=10, min_length=1)
+    action: (
+        Literal["ALLOW", "FLAG", "CHALLENGE", "REQUIRE_APPROVAL", "BLOCK", "REDACT"]
+        | None
+    ) = None
+    """
+    ACTION rules only. REDACT is reserved: not accepted yet, so a rule with it is refused.
+    """
+    suppress: (
+        list[
+            Literal[
+                "TOOL_NOT_ALLOWED",
+                "NEW_EGRESS_HOST",
+                "NEW_EMAIL_RECIPIENT_DOMAIN",
+                "ROWS_READ_OVER_LIMIT",
+                "SECRET_IN_ARGS",
+                "PII_IN_EGRESS",
+                "PROMPT_INJECTION",
+                "JUDGE_FLAG",
+                "LOOP_DETECTED",
+                "FIREWALL_ERROR",
+                "FIREWALL_UNAVAILABLE",
+                "VOICE_SYNTHETIC",
+                "VOICE_WATERMARK",
+                "AUTH_REQUIRED",
+                "AUTH_FAILED",
+                "AUTH_LOCKED",
+                "AUTH_PASSED",
+                "ANOMALOUS_REQUEST",
+                "CALLER_ID_UNVERIFIED",
+                "SOCIAL_ENGINEERING",
+                "DISCLOSURE_LIMIT",
+                "SENSITIVE_DATA_OUT",
+                "WORD_OF_DAY_VIEWED",
+                "AUTHENTICATOR_CHANGED",
+                "ADMIN_OVERRIDE",
+                "SESSION_SECRET_CHANGED",
+                "CUSTOM_RULE",
+                "TOOL_POISONING",
+                "HIDDEN_INSTRUCTIONS",
+                "EXCESSIVE_PERMISSION",
+                "DEFINITION_CHANGED",
+                "APPROVAL_REJECTED",
+                "TOOL_WITHHELD",
+                "TOOL_NOT_DECLARED",
+            ]
+        ]
+        | None
+    ) = None
+    """
+    EXCEPTION rules only: the reasons dropped when the rule matches. At least one. AUTH_LOCKED, AUTH_REQUIRED, FIREWALL_ERROR, FIREWALL_UNAVAILABLE and SECRET_IN_ARGS can never be dropped.
+    """
+    stop: bool | None = None
+    """
+    No later rule is evaluated once this one matches.
+    """
+    note: constr(max_length=1000) | None = None
+
+
+class FirewallToolVerifyField(BaseModel):
+    """
+    One thing a caller types on the keypad for APP_RECORD.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    name: constr(pattern=r"^[A-Za-z][A-Za-z0-9_]{0,63}$")
+    """
+    The verifying tool's argument this fills.
+    """
+    prompt: constr(min_length=1)
+    """
+    What the caller is asked for.
+    """
+    min_digits: conint(ge=1, le=32) | None = Field(None, alias="minDigits")
+    max_digits: conint(ge=1, le=32) | None = Field(None, alias="maxDigits")
+    """
+    At least minDigits (CONFLICT otherwise).
+    """
+
+
+class FirewallToolVerification(BaseModel):
+    """
+    Whether a person must verify who they are before the tool runs. Null or absent: not set, so the level above applies, then the tool's own setting. Applied as a whole: a level that sets it replaces all of it.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    required: bool | None = None
+    """
+    Null: not required.
+    """
+    methods: (
+        list[Literal["TOTP", "WORD_OF_DAY", "PASSPHRASE", "PUSH_APPROVE", "APP_RECORD"]]
+        | None
+    ) = Field(None, min_length=1)
+    """
+    Every method listed must pass, in turn. Null: the policy's challenge methods, of which the first that works for this person is used.
+    """
+    passphrase_id: constr(min_length=1) | None = Field(None, alias="passphraseId")
+    """
+    The company passphrase to ask for. Needed with PASSPHRASE (REQUIRED otherwise).
+    """
+    freshness_minutes: conint(ge=1, le=1440) | None = Field(
+        None, alias="freshnessMinutes"
+    )
+    """
+    How long a verification counts for this tool. Null: the policy's verifiedTtlMinutes.
+    """
+    verifier_tool_id: constr(min_length=1) | None = Field(None, alias="verifierToolId")
+    """
+    The tool that checks what the caller typed. Needed with APP_RECORD (REQUIRED otherwise).
+    """
+    verify_fields: list[FirewallToolVerifyField] | None = Field(
+        None, alias="verifyFields", max_length=4, min_length=1
+    )
+    """
+    What the caller types. Needed with APP_RECORD (REQUIRED otherwise).
+    """
+    subject_arg: constr(min_length=1) | None = Field(None, alias="subjectArg")
+    """
+    The tool argument the verified person's id always fills. Only with APP_RECORD (CONFLICT otherwise).
+    """
+
+
+class FirewallToolSensitivity(BaseModel):
+    """
+    Whether the tool hands out sensitive records, and how they count towards the policy's disclosure limits. Null or absent: not set. Applied as a whole: a level that sets it replaces all of it. For a table, only sensitive can be set.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    sensitive: bool | None = None
+    """
+    Null: not sensitive.
+    """
+    count_by: Literal["CALL", "RESULT_ITEMS", "DISTINCT_VALUES"] | None = Field(
+        None, alias="countBy"
+    )
+    """
+    CALL: one per call. RESULT_ITEMS: each item of the list at path. DISTINCT_VALUES: each different value at path. Null: CALL.
+    """
+    path: (
+        constr(
+            pattern=r"^[A-Za-z0-9_$-]+(\[\])?(\.[A-Za-z0-9_$-]+(\[\])?)*$",
+            min_length=1,
+            max_length=200,
+        )
+        | None
+    ) = None
+    """
+    Where the records are in the result, such as results or results[].employeeId. Needed unless countBy is CALL (REQUIRED otherwise).
+    """
+    label: constr(max_length=80) | None = None
+    """
+    What one record is called, such as employee record.
+    """
+
+
+class FirewallToolReasons(BaseModel):
+    """
+    Why a setting lowers protection, for each one that does: less than before, than the level above, or than what the firewall detected. Needed where the firewall is on (REQUIRED, at the reason).
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    flags: constr(min_length=3, max_length=500) | None = None
+    untrusted_source: constr(min_length=3, max_length=500) | None = Field(
+        None, alias="untrustedSource"
+    )
+    verification: constr(min_length=3, max_length=500) | None = None
+    sensitivity: constr(min_length=3, max_length=500) | None = None
+    skip_call_scan: constr(min_length=3, max_length=500) | None = Field(
+        None, alias="skipCallScan"
+    )
+    skip_result_check: constr(min_length=3, max_length=500) | None = Field(
+        None, alias="skipResultCheck"
+    )
+
+
+class FirewallToolPolicy(BaseModel):
+    """
+    How one tool, or one table, is protected. Each setting left null or absent isn't set at this level: the level above applies, then what the firewall detected. flags and untrustedSource are facts about the tool, so only the company policy can set them (INVALID_VALUE on an agent's or a named policy). Where the firewall is on, a setting that lowers protection needs a company admin and a reason.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+        regex_engine="python-re",
+    )
+    tool: constr(
+        pattern=r"^(?:tool:-?[A-Za-z0-9]+|table:[A-Za-z0-9]+|mcp:[A-Za-z0-9]+::.{1,200}|api(?::(?!:)(?:(?!::).){1,200})?::.{1,200})$",
+        min_length=1,
+        max_length=420,
+    )
+    """
+    Which tool. tool:<id>: an Autessa tool. mcp:<server id>::<tool>: a tool of an MCP server connected in Autessa. api::<tool> or api:<server>::<tool>: a tool of your own app, sent to the inspect API, with the name of its MCP server if it has one. table:<id>: an AutessaDB table. Each tool once per policy (DUPLICATE otherwise).
+    """
+    name: constr(max_length=255) | None = None
+    """
+    The name when it was saved. For display only: it never decides which tool is meant.
+    """
+    flags: list[Literal["EGRESS", "EMAIL", "DESTRUCTIVE"]] | None = None
+    """
+    What the tool can do. Null: what the firewall detected. []: it only reads, or stays inside the company.
+    """
+    untrusted_source: bool | None = Field(None, alias="untrustedSource")
+    """
+    Its results can carry text written by outsiders (a web page, an inbox, a document), so they are always checked. Null: what the firewall detected.
+    """
+    verification: FirewallToolVerification | None = None
+    sensitivity: FirewallToolSensitivity | None = None
+    skip_call_scan: bool | None = Field(None, alias="skipCallScan")
+    """
+    Don't look for secrets and personal data in this tool's calls. Nothing else is skipped, and it's ignored after a prompt injection.
+    """
+    skip_result_check: bool | None = Field(None, alias="skipResultCheck")
+    """
+    Don't check this tool's results for hidden instructions. Not for an untrusted source (CONFLICT), and it's ignored after a prompt injection.
+    """
+    reasons: FirewallToolReasons | None = None
+
+
+class FirewallToolCallScanPolicy(BaseModel):
+    """
+    Whether every tool call is scanned for secrets and personal data, or only calls that can leave the company. Null or absent: not set (every call).
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    enabled: bool | None = None
+    """
+    false: only calls that can leave the company are scanned. After a prompt injection every call is scanned anyway.
+    """
+    reason: constr(min_length=3, max_length=500) | None = None
+    """
+    Why not every call is scanned. Needed when enabled is false (REQUIRED otherwise).
+    """
+
+
+class FirewallPolicy(BaseModel):
+    """
+    A firewall policy's settings. The same shape is used for a policy as stored (only what was set: null or absent means not set, and the server's default applies) and fully resolved (effective: every field and section filled in). On a save, a section that is null or absent keeps what is stored; send {"enabled": false} to turn a check off. rules, checkToolResults, profile and safeReply work the same way: null keeps what is stored, [] (or "" for safeReply) clears it. The other top-level fields are written on every save, and one left out takes its default (mode keeps the stored mode).
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    agent_setting: Literal["OFF", "COMPANY", "CUSTOM"] | None = Field(
+        None, alias="agentSetting"
+    )
+    mode: Literal["OFF", "MONITOR", "ENFORCE"] | None = None
+    fail_mode: Literal["OPEN", "CLOSED"] | None = Field(None, alias="failMode")
+    profile: Literal["FAST", "BALANCED", "THOROUGH"] | None = None
+    tool_allowlist: list[constr(min_length=1)] | None = Field(
+        None, alias="toolAllowlist", max_length=500
+    )
+    """
+    The tools the agent may call. Null: no limit. []: no tool may be called.
+    """
+    check_tool_results: list[constr(min_length=1, max_length=200)] | None = Field(
+        None, alias="checkToolResults", max_length=500
+    )
+    """
+    Tools whose results are checked for hidden instructions before the model reads them, and "!name" for a tool never checked. Null: not set (on a save, keeps what is stored). []: none listed.
+    """
+    egress_allowlist: (
+        list[
+            constr(
+                pattern=r"^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$",
+                min_length=3,
+                max_length=253,
+            )
+        ]
+        | None
+    ) = Field(None, alias="egressAllowlist", max_length=500)
+    """
+    Host names data may be sent to without approval; a domain also allows its subdomains. Host names only: letters, digits and dashes in at least two labels, the last starting with a letter. No IP address, email address, port, scheme, path or wildcard. Null: no list. []: every destination needs approval.
+    """
+    max_rows_read_per_run: conint(ge=0) | None = Field(None, alias="maxRowsReadPerRun")
+    """
+    Most records one run may read. 0: no reads. Null: no limit.
+    """
+    injection_threshold: confloat(le=1.0, gt=0.0) | None = Field(
+        None, alias="injectionThreshold"
+    )
+    """
+    The prompt-injection score at or above which a message counts as an injection.
+    """
+    judge_enabled: bool | None = Field(None, alias="judgeEnabled")
+    events_table_id: str | None = Field(None, alias="eventsTableId")
+    """
+    An analytics table in this company that also receives each event.
+    """
+    safe_reply: constr(max_length=500) | None = Field(None, alias="safeReply")
+    """
+    What the end user is told on BLOCK or CHALLENGE. Null: the plain defaults.
+    """
+    voice_authenticity: FirewallVoicePolicy | None = Field(
+        None, alias="voiceAuthenticity"
+    )
+    word_of_day: FirewallWordOfDayPolicy | None = Field(None, alias="wordOfDay")
+    challenge: FirewallChallengePolicy | None = None
+    anomaly: FirewallAnomalyPolicy | None = None
+    caller_id: FirewallCallerIdPolicy | None = Field(None, alias="callerId")
+    social_engineering: FirewallSocialEngineeringPolicy | None = Field(
+        None, alias="socialEngineering"
+    )
+    disclosure: FirewallDisclosurePolicy | None = None
+    watermark: FirewallWatermarkPolicy | None = None
+    tool_definitions: FirewallToolDefinitionsPolicy | None = Field(
+        None, alias="toolDefinitions"
+    )
+    tool_results: FirewallToolResultsPolicy | None = Field(None, alias="toolResults")
+    sensitive_data_out: FirewallSensitiveDataOutPolicy | None = Field(
+        None, alias="sensitiveDataOut"
+    )
+    session: FirewallSessionPolicy | None = None
+    scan_every_tool_call: FirewallToolCallScanPolicy | None = Field(
+        None, alias="scanEveryToolCall"
+    )
+    tools: list[FirewallToolPolicy] | None = Field(None, max_length=2000)
+    """
+    How single tools and tables are protected, one entry each. Saved one entry at a time, never with the rest of the policy: a save of the whole policy that sends tools is refused, and so is an import, because the ids mean nothing in another company. A returned policy leaves them out, and policyVersion still changes when one of them does.
+    """
+    rules: list[FirewallRule] | None = Field(None, max_length=100)
+    """
+    Company rules, top to bottom. Sent on save, it replaces the whole list; [] removes every rule and null keeps what is stored.
+    """
+
+
+class FirewallPolicyIssue(BaseModel):
+    """
+    One problem with a policy. Any one refuses the save.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    path: str
+    """
+    The field, as a dotted path with list indexes, such as challenge.methods or rules[2].conditions[0].value. Empty for the whole policy.
+    """
+    code: Literal[
+        "REQUIRED",
+        "INVALID_TYPE",
+        "INVALID_VALUE",
+        "OUT_OF_RANGE",
+        "TOO_LONG",
+        "TOO_MANY",
+        "TOO_FEW",
+        "DUPLICATE",
+        "CONFLICT",
+        "NOT_FOUND",
+        "UNKNOWN_FIELD",
+    ]
+    """
+    Readers must accept a code they don't know. CONFLICT: the value disagrees with another field (named in related).
+    """
+    message: str
+    """
+    A plain-language sentence to show the person editing the policy.
+    """
+    related: list[str] | None = None
+    """
+    Other fields involved, for CONFLICT.
+    """
+    limit: float | None = None
+    """
+    The limit that was crossed, for OUT_OF_RANGE, TOO_LONG, TOO_MANY and TOO_FEW.
+    """
+
+
+class FirewallPolicyView(BaseModel):
+    """
+    A policy as the server returns it: as stored and fully resolved, in the same shape. Edit policy; show effective as placeholders. The inspect path and the SDKs use only effective. The response also carries the policy's settings as flat fields beside these, which the console reads today; they will be removed, so readers use policy and effective and accept fields they don't know.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    policy_id: str | None = Field(None, alias="policyId")
+    agent_id: str | None = Field(None, alias="agentId")
+    """
+    Set for an agent's policy.
+    """
+    policy_name: (
+        constr(
+            pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$", min_length=1, max_length=64
+        )
+        | None
+    ) = Field(None, alias="policyName")
+    """
+    Set for a named API policy. No spaces.
+    """
+    schema_version: conint(ge=1) = Field(..., alias="schemaVersion")
+    """
+    The version of the stored shape.
+    """
+    policy_version: str | None = Field(None, alias="policyVersion")
+    """
+    Changes whenever the effective policy changes, including when the server's defaults change. Recorded on each event.
+    """
+    updated_at: AwareDatetime | None = Field(None, alias="updatedAt")
+    policy: FirewallPolicy
+    effective: FirewallPolicy
+    rule_match_counts: dict[str, Any] | None = Field(None, alias="ruleMatchCounts")
+    """
+    Matches per rule id over the last 7 days.
+    """
+
+
+class FirewallPolicyErrors(BaseModel):
+    """
+    Why a policy save or import was refused: every problem found. Nothing is saved.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    errors: list[FirewallPolicyIssue] = Field(..., min_length=1)
+
+
+class FirewallSignal(BaseModel):
+    """
+    Reserved. An outside check's result sent with an inspect step. Not accepted yet: the server ignores signals on an inspect request until the feature ships.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    name: constr(pattern=r"^[a-z][a-z0-9_]{0,63}$", min_length=1, max_length=64)
+    score: confloat(ge=0.0, le=1.0) | None = None
+    label: constr(max_length=64) | None = None
+
+
+class FirewallInstruction(BaseModel):
+    """
+    One thing to do with the step. Follow a list of instructions in order. If any type in the list is one you don't know, treat the whole step as BLOCK.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    type: str
+    """
+    pass: go on. replace: show text to the person instead. hold: wait for the outcome of id. stop_turn: end the turn without calling the model. tombstone: keep text in the history in place of the message. withhold_tools: don't give the model the tools listed. synthetic_tool_result: give the model text as the tool's result, so the call and its result stay paired.
+    """
+    text: str | None = None
+    """
+    replace, tombstone and synthetic_tool_result: the text to use. It never says which check stopped the step.
+    """
+    id: str | None = None
+    """
+    hold: what to wait for. VERIFY: the challenge ID. APPROVE: the approval ID.
+    """
+    kind: str | None = None
+    """
+    hold: VERIFY waits for the person to verify, APPROVE for an admin's decision.
+    """
+    otherwise: list[FirewallInstruction] | None = None
+    """
+    hold: what to do instead of the whole list when you can't wait. Always the same as BLOCK at this phase. An approval given later still counts when the same call is made again.
+    """
+    tools: list[str] | None = None
+    """
+    withhold_tools: the tools, as server/name (the name alone when it has no server).
+    """
+
+
+class FirewallCheckResult(BaseModel):
+    """
+    A check that didn't run to the end on this step.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    check: str
+    """
+    A check the firewall can run. Readers must accept a name they don't know: the list grows as checks are added.
+    """
+    status: str
+    """
+    SKIPPED: it had no reason or no way to run; see skipReason. FAILED: it should have run and couldn't; see failure. Neither counts as passed.
+    """
+    skip_reason: str | None = Field(None, alias="skipReason")
+    """
+    Why a check didn't run. NEED_NOT_MET: the step had nothing for it (no audio, no known person). NOT_IN_PROFILE: the profile leaves it out. DISABLED: the policy or the tool's settings turn it off. NOT_CONFIGURED: the policy turns it on, but the server has no model for it; the policy's failMode then applies. SHORT_CIRCUITED: the step was already certain to be blocked. OVER_LIMIT: there was more to read than the check reads in full. A skipped check never counts as passed.
+    """
+    failure: str | None = None
+    """
+    How a check failed. The policy's failMode then applies.
+    """
+
+
 class ExportResponseDraft(BaseModel):
     model_config = ConfigDict(
         extra="allow",
@@ -7592,6 +8450,17 @@ class ClientsPipelinesPipelineIdWebhookGithubPostRequest(BaseModel):
         extra="allow",
         populate_by_name=True,
     )
+
+
+class AgentFirewallSessionsClearPostResponse(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    errors: list[str] | None = None
+    """
+    What was wrong, in plain words.
+    """
 
 
 class AccessResponse(BaseModel):
@@ -7989,10 +8858,6 @@ class ChallengeVerifyResponse(BaseModel):
     attempts_left: int | None = Field(None, alias="attemptsLeft")
     billing_stop: BillingStop | None = Field(None, alias="billingStop")
     deprecation_warnings: list[str] | None = Field(None, alias="deprecationWarnings")
-    duress: bool | None = None
-    """
-    True when the duress word was given. For you only: never tell the person.
-    """
     errors: list[str] | None = None
     exception: AutessaResponseDraft | None = None
     session_token: str | None = Field(None, alias="sessionToken")
@@ -8914,7 +9779,7 @@ class InspectRequest(BaseModel):
     """
     session_id: str = Field(..., alias="sessionId")
     """
-    Your session or conversation id. Checks that span calls are kept per session.
+    The conversation. The session id that /clients/aaf/session/start returned for it (it starts with aafs1., see docs/SESSION-TOKENS.md), or that your own server signed: one per conversation, for this request's subjectId. The first subjectId to use a conversation keeps it, so start a new conversation when the person changes, including when they sign in. A signed id that is forged, expired or someone else's is refused with an error, never let through. A plain id that isn't signed is still accepted; that will end, so start a session.
     """
     subject_id: str | None = Field(None, alias="subjectId")
     """
@@ -8941,6 +9806,14 @@ class InspectRequest(BaseModel):
     Optional tool kind (for example API_CALL, SEND_EMAIL) for the egress checks.
     """
     tools: list[ToolDefinitionDto] | None = None
+    signals: list[FirewallSignal] | None = Field(None, max_length=20)
+    """
+    Reserved for outside checks' results. Not accepted yet: ignored until the feature ships.
+    """
+    tool_server: constr(max_length=200) | None = Field(None, alias="toolServer")
+    """
+    TOOL_CALL and TOOL_RESULT: the MCP server the tool comes from, as the same name TOOL_DEFINITIONS sends in `server`. Leave it out for a tool of your own app. It decides which of the policy's per-tool settings apply.
+    """
 
 
 class InspectResponse(BaseModel):
@@ -8950,7 +9823,7 @@ class InspectResponse(BaseModel):
     )
     action: str | None = None
     """
-    DURESS is for you only: never show it to the end user.
+    ALLOW, FLAG, CHALLENGE, REQUIRE_APPROVAL or BLOCK. An action you don't know counts as BLOCK. What each one does at each phase is in x-autessa-firewall-actions.
     """
     anomaly: FirewallAnomaly | None = None
     billing_stop: BillingStop | None = Field(None, alias="billingStop")
@@ -8964,18 +9837,48 @@ class InspectResponse(BaseModel):
     errors: list[str] | None = None
     event_id: str | None = Field(None, alias="eventId")
     """
-    The recorded event, when one was recorded.
+    The recorded event, when one was recorded. On REQUIRE_APPROVAL with enforced true it is the approval ID: the request an admin approves or rejects. In monitor mode no request is created, so there is nothing to approve. Being rolled out, so code for both: where approvals per session are on, a retry of the same held call (same session, tool and arguments) returns the same eventId while the request waits and creates no new request, and once an admin approves it the same call in that session is allowed (once, within an hour, unless approved for the whole conversation). Where they aren't on yet, each retry gets a new eventId, and an approval doesn't let the call through: keep holding it.
     """
     exception: AutessaResponseDraft | None = None
     findings: list[FindingDto] | None = None
     profile: str | None = None
     reasons: list[str] | None = None
+    """
+    Why, as reason codes (for example PROMPT_INJECTION). Codes are open-ended: new ones are added, so handle a code you don't know. These two are being rolled out and don't appear where they aren't on yet: TOOL_WITHHELD (BLOCK, at TOOL_CALL): the tool was withheld by a TOOL_DEFINITIONS check earlier in this session, so it can't be called. APPROVAL_REJECTED (BLOCK, at TOOL_CALL): an admin rejected this exact call; tell the person it was rejected.
+    """
     redacted_text: str | None = Field(None, alias="redactedText")
     safe_reply: str | None = Field(None, alias="safeReply")
     session_token: str | None = Field(None, alias="sessionToken")
     timings_ms: TimingsDto | None = Field(None, alias="timingsMs")
     voice: FirewallVoice | None = None
     withheld_tools: list[str] | None = Field(None, alias="withheldTools")
+    """
+    TOOL_DEFINITIONS: the tools to withhold from the agent when the action is enforced ("server/name"). Being rolled out: where it's on, a later TOOL_CALL for one of them in the same session is BLOCK with reason TOOL_WITHHELD. Where it isn't on yet, that call is checked like any other, so don't offer a withheld tool to the agent, and refuse a call to it yourself.
+    """
+    warnings: list[str] | None = None
+    """
+    Plain sentences for your logs, when something wasn't checked: your company has no firewall policy yet; a check the policy turns on can't work with what this request sent (unusual-request checks or a daily sensitive-records limit with no subjectId, or sensitive-records limits at a TOOL_CALL or TOOL_RESULT with no toolDisclosure); or a flagged text is too long for the reviewer model to read in full. The decision is unaffected. Absent when there are none.
+    """
+    policy: str | None = None
+    """
+    Which policy applied: NAMED (this request's policyName), COMPANY_DEFAULT, OFF (the policy is turned off), or NONE (your company has no firewall policy yet). With OFF and NONE nothing was checked, so the action is ALLOW whatever was sent. Absent when the policy couldn't be read: the action is then BLOCK with reason FIREWALL_ERROR. Values are open-ended, so handle one you don't know.
+    """
+    policy_version: str | None = Field(None, alias="policyVersion")
+    """
+    The version of the policy that decided this, with its per-tool settings: the same value the policy API returns as `policyVersion`. Absent when your company has no firewall policy.
+    """
+    instructions: list[FirewallInstruction] | None = None
+    """
+    What to do with this step, in order. Follow these rather than deciding from action. In monitor mode it is a single pass. Being rolled out: absent where it isn't on yet; then go by action and enforced.
+    """
+    checks: list[FirewallCheckResult] | None = None
+    """
+    The checks that were skipped or failed on this step. Checks that ran aren't listed. Being rolled out: absent where it isn't on yet, and when every check ran.
+    """
+    points: confloat(ge=0.0) | None = None
+    """
+    The points charged for this step. A check that was skipped or failed costs nothing. Being rolled out: absent where it isn't on yet.
+    """
 
 
 class InvokeAgentActionConfig(BaseModel):
@@ -10844,6 +11747,127 @@ class ManifestV2Role(BaseModel):
     """
 
 
+class FirewallInspectRequest(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    session_id: constr(max_length=200) = Field(..., alias="sessionId")
+    """
+    The conversation. The session id that /clients/aaf/session/start returned for it (it starts with aafs1., see docs/SESSION-TOKENS.md), or that your own server signed: one per conversation, for this request's subjectId. The first subjectId to use a conversation keeps it, so start a new conversation when the person changes, including when they sign in. A signed id that is forged, expired or someone else's is refused with an error, never let through. A plain id that isn't signed is still accepted; that will end, so start a session.
+    """
+    phase: Literal["USER_INPUT", "TOOL_CALL", "TOOL_RESULT", "FINAL_RESPONSE", "VOICE"]
+    subject_id: str | None = Field(None, alias="subjectId")
+    """
+    Your stable id for the end user (for unusual-request baselines and disclosure limits).
+    """
+    policy_name: str | None = Field(None, alias="policyName")
+    """
+    A named API policy; omitted = the company default.
+    """
+    text: str | None = None
+    """
+    USER_INPUT and FINAL_RESPONSE.
+    """
+    tool_name: str | None = Field(None, alias="toolName")
+    """
+    TOOL_CALL and TOOL_RESULT.
+    """
+    tool_type: str | None = Field(None, alias="toolType")
+    """
+    Optional tool kind (for example API_CALL, SEND_EMAIL) for the egress checks.
+    """
+    args: dict[str, Any] | None = None
+    """
+    The tool's arguments (TOOL_CALL).
+    """
+    result: dict[str, Any] | list[Any] | str | float | bool | None = None
+    """
+    The tool's result (TOOL_RESULT).
+    """
+    audio_b64: str | None = Field(None, alias="audioB64")
+    """
+    Caller audio (base64), scored for a synthetic voice (VOICE).
+    """
+    audio_format: Literal["pcm16_16k", "wav"] | None = Field(None, alias="audioFormat")
+    """
+    Default pcm16_16k.
+    """
+    origin: FirewallOrigin | None = None
+    caller_id_attestation: str | None = Field(None, alias="callerIdAttestation")
+    """
+    STIR/SHAKEN verstat (or the same values) for a phone caller.
+    """
+    tool_disclosure: FirewallToolDisclosure | None = Field(None, alias="toolDisclosure")
+    """
+    Optional. The tool's sensitive-records rule, for disclosure limits. It can add protection for a tool, never remove it: when the policy has a setting for this tool, the policy's setting is used.
+    """
+    tool_gated: bool | None = Field(None, alias="toolGated")
+    """
+    Optional. Marks the tool as needing a verified person. It can add protection for a tool, never remove it: when the policy has a setting for this tool, the policy's setting is used.
+    """
+    signals: list[FirewallSignal] | None = Field(None, max_length=20)
+    """
+    Reserved for outside checks' results. Not accepted yet: ignored until the feature ships.
+    """
+    tool_server: constr(max_length=200) | None = Field(None, alias="toolServer")
+    """
+    TOOL_CALL and TOOL_RESULT: the MCP server the tool comes from, as the same name TOOL_DEFINITIONS sends in `server`. Leave it out for a tool of your own app. It decides which of the policy's per-tool settings apply.
+    """
+
+
+class FirewallInspectResponse(AutessaResponseDraft):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    action: str | None = None
+    """
+    ALLOW, FLAG, CHALLENGE, REQUIRE_APPROVAL or BLOCK. An action you don't know counts as BLOCK. What each one does at each phase is in x-autessa-firewall-actions.
+    """
+    enforced: bool | None = None
+    """
+    False in monitor mode: the action is what the policy would do.
+    """
+    reasons: list[str] | None = None
+    """
+    Why, as reason codes (for example PROMPT_INJECTION). Codes are open-ended: new ones are added, so handle a code you don't know. These two are being rolled out and don't appear where they aren't on yet: TOOL_WITHHELD (BLOCK, at TOOL_CALL): the tool was withheld by a TOOL_DEFINITIONS check earlier in this session, so it can't be called. APPROVAL_REJECTED (BLOCK, at TOOL_CALL): an admin rejected this exact call; tell the person it was rejected.
+    """
+    findings: list[FirewallFinding] | None = None
+    challenge: FirewallChallenge | None = None
+    voice: FirewallVoice | None = None
+    anomaly: FirewallAnomaly | None = None
+    disclosure: FirewallDisclosure | None = None
+    event_id: str | None = Field(None, alias="eventId")
+    """
+    The recorded event, when one was recorded. On REQUIRE_APPROVAL with enforced true it is the approval ID: the request an admin approves or rejects. In monitor mode no request is created, so there is nothing to approve. Being rolled out, so code for both: where approvals per session are on, a retry of the same held call (same session, tool and arguments) returns the same eventId while the request waits and creates no new request, and once an admin approves it the same call in that session is allowed (once, within an hour, unless approved for the whole conversation). Where they aren't on yet, each retry gets a new eventId, and an approval doesn't let the call through: keep holding it.
+    """
+    warnings: list[str] | None = None
+    """
+    Plain sentences for your logs, when something wasn't checked: your company has no firewall policy yet; a check the policy turns on can't work with what this request sent (unusual-request checks or a daily sensitive-records limit with no subjectId, or sensitive-records limits at a TOOL_CALL or TOOL_RESULT with no toolDisclosure); or a flagged text is too long for the reviewer model to read in full. The decision is unaffected. Absent when there are none.
+    """
+    policy: str | None = None
+    """
+    Which policy applied: NAMED (this request's policyName), COMPANY_DEFAULT, OFF (the policy is turned off), or NONE (your company has no firewall policy yet). With OFF and NONE nothing was checked, so the action is ALLOW whatever was sent. Absent when the policy couldn't be read: the action is then BLOCK with reason FIREWALL_ERROR. Values are open-ended, so handle one you don't know.
+    """
+    policy_version: str | None = Field(None, alias="policyVersion")
+    """
+    The version of the policy that decided this, with its per-tool settings: the same value the policy API returns as `policyVersion`. Absent when your company has no firewall policy.
+    """
+    instructions: list[FirewallInstruction] | None = None
+    """
+    What to do with this step, in order. Follow these rather than deciding from action. In monitor mode it is a single pass. Being rolled out: absent where it isn't on yet; then go by action and enforced.
+    """
+    checks: list[FirewallCheckResult] | None = None
+    """
+    The checks that were skipped or failed on this step. Checks that ran aren't listed. Being rolled out: absent where it isn't on yet, and when every check ran.
+    """
+    points: confloat(ge=0.0) | None = None
+    """
+    The points charged for this step. A check that was skipped or failed costs nothing. Being rolled out: absent where it isn't on yet.
+    """
+
+
 class EvalGradeResponse(AutessaResponseDraft):
     model_config = ConfigDict(
         extra="allow",
@@ -11990,3 +13014,4 @@ class JoinQueryTableDataResponse(BaseModel):
 
 
 JsonSchema.model_rebuild()
+FirewallInstruction.model_rebuild()

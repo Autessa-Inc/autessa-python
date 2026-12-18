@@ -102,6 +102,7 @@ Or start from a template: `autessa-cdk init agent order-desk`, then `cd order-de
 | `rollback --stage X` | Goes back to the previous deployment |
 | `deployments --stage X` | Lists past deployments |
 | `pull --stage X` | Exports a tenant into project files |
+| `publish --stage X` | Publishes what the stage has deployed to the Marketplace, as the listing in `autessa.listing.yaml` |
 
 `autessa-cdk --help` lists every command and exit code, and `autessa-cdk <command> --help` every flag. Agents in code, local testing, constructs, stages, fanout, app grants and the rest are in the [CDK reference](https://github.com/Autessa-Inc/autessa-python/blob/main/docs/cdk-reference.md).
 

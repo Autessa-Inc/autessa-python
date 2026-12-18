@@ -1,2 +1,6 @@
 # The CDK's local runner is copied byte for byte from autessa-js; PROVENANCE.json records its sha256.
 packages/autessa-cdk/src/autessa/cdk/_harness/** -text
+
+# The shared firewall cases are private: they never leave this repo.
+packages/autessa-firewall/tests/scenarios export-ignore
+packages/autessa-firewall/tests/test_scenarios.py export-ignore

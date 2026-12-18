@@ -2,7 +2,26 @@
 
 All notable changes to this package are listed here. This project uses semantic versioning.
 
-## 0.1.1 (unreleased)
+## 0.2.0 (unreleased)
+
+- Added: `result.decide()` (and `decide(verdict)`) says what to do with a step, from the server's
+  `instructions`: what to show, what to give the model, whether to wait, whether to end the turn.
+- Added: signed sessions. Every check takes your own conversation id and turns it into a signed session id,
+  started by Autessa (the key needs `AAF_SESSION_START`) or signed on your server with
+  `AUTESSA_SESSION_SECRET` (`autessa.firewall.signing`).
+- Changed: a placeholder such as `demo`, and a conversation id under 8 bytes, is refused.
+- Added: `tool_server` on tool checks: the MCP server the tool comes from, so the policy's setting for that
+  server's tool applies.
+- Added: `fail_mode_applies(error)`: True only when Autessa can't be reached or fails.
+- Changed: an action or instruction this version doesn't know stops the step. An answer that isn't a verdict
+  raises an `AutessaError` with code `BAD_RESPONSE`.
+- Changed: `needs_challenge` and `needs_approval` are True only where waiting can help. Elsewhere, `blocked` is.
+- Changed: a stopped voice check no longer stops the call. Autessa applies it at the next protected tool.
+- Removed: `NOT_AVAILABLE`, `InspectResult.duress`, `ChallengeResult.duress` and `ChallengeResult.proceed`.
+  Autessa acts on the duress word itself. After a passed challenge, run the check again and follow its result.
+- Added: `autessa.firewall.testing`, a test helper that plays the server (`autessa-firewall[testing]`).
+
+## 0.1.1
 
 - No code changes. Released together with the other packages in this repo.
 

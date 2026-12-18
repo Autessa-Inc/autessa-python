@@ -2,7 +2,12 @@
 
 All notable changes to this package are listed here. This project uses semantic versioning.
 
-## 0.1.1 (unreleased)
+## 0.2.0 (unreleased)
+
+- `wait_for_evidence`: wait for the second pass and get the evidence document.
+- `missing_chunks`: the chunks a refused finalize says are missing.
+
+## 0.1.1 (2026-12-17)
 
 - `create_item` and `chunked` take the redaction options `redact_file` does: `audio_redaction`, `payment_segment`, `redact_all_channels`, `keep`, `tuning`, `vocabulary` and `retain_original_days`.
 

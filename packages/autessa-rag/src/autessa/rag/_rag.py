@@ -35,7 +35,7 @@ from autessa.core.models import (
 )
 from autessa.core.pagination import DRIVE, TABLE
 
-__all__ = ["Rag", "AsyncRag", "Hit", "SearchResult", "Row", "to_column_value", "from_column_value", "where"]
+__all__ = ["Rag", "AsyncRag", "Hit", "SearchResult", "Row", "to_column_value", "from_column_value", "row_text", "where"]
 
 SearchMode = Literal["hybrid", "lexical", "semantic", "keyword"]
 Operator = Literal[
@@ -113,6 +113,16 @@ def from_column_value(value: Any) -> Any:
         if value.get(key) is not None:
             return value[key]
     return None
+
+
+def row_text(values: Mapping[str, Any] | None, column: str | None = None) -> str:
+    """The text of a row's text columns, one per line, or of one ``column``.
+
+    Takes ``Row.values``, or a row of raw ``ColumnValue`` objects.
+    """
+    plain = {k: from_column_value(v) for k, v in (values or {}).items()}
+    picked = [plain.get(column)] if column else list(plain.values())
+    return "\n".join(v for v in picked if isinstance(v, str) and v)
 
 
 def to_column_value(value: Any) -> dict[str, Any]:

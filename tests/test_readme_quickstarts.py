@@ -27,6 +27,7 @@ READMES = [
     "packages/autessa-rag/README.md",
     "packages/autessa-messaging/README.md",
     "packages/autessa-approvals/README.md",
+    "packages/autessa-bank/README.md",
     "packages/autessa-cards/README.md",
     "packages/autessa-phone/README.md",
     "packages/autessa-evals/README.md",
@@ -44,10 +45,13 @@ def _tool(output):
 
 
 def _mock_api(respx: respx.MockRouter) -> None:
+    respx.post(f"{API}/clients/aaf/session/start").mock(
+        return_value=httpx.Response(200, json={"sessionId": "aafs1.k.r.1.s", "expiresAt": "2099-01-01T00:00:00Z"})
+    )
     respx.post(f"{API}/clients/aaf/inspect").mock(
         return_value=httpx.Response(
             200,
-            json={"action": "FLAG", "enforced": False, "reasons": ["PROMPT_INJECTION"], "findings": [{"code": "PROMPT_INJECTION", "score": 0.98}], "eventId": "evt_01"},
+            json={"action": "BLOCK", "enforced": True, "reasons": ["PROMPT_INJECTION"], "findings": [{"code": "PROMPT_INJECTION", "score": 0.98}], "eventId": "evt_01"},
         )
     )
     respx.post(f"{API}/clients/call-redaction/redact").mock(
@@ -92,6 +96,10 @@ def _mock_api(respx: respx.MockRouter) -> None:
         return_value=httpx.Response(200, json={"request": {**card_req, "status": "PENDING_APPROVAL"}}))
     respx.post(f"{API}/clients/cards/intents/get").mock(return_value=httpx.Response(200, json={"request": {
         **card_req, "status": "APPROVED", "cardSummary": "card ready ••••4242, $42.50 limit, Staples"}}))
+    respx.post(f"{API}/autessa_poweruser/connectors/bank/list").mock(return_value=httpx.Response(200, json={
+        "data": [{"connectorId": "cn_01", "institutionName": "First Example Bank", "status": "HEALTHY", "accounts": []}]}))
+    respx.post(f"{API}/autessa_poweruser/connectors/bank/balances").mock(return_value=httpx.Response(200, json={
+        "data": [{"accountId": "ba_01", "mask": "0000", "currentCents": 125000, "availableCents": 120000, "currency": "USD"}]}))
     respx.get(f"{API}/clients/phone/numbers").mock(
         return_value=httpx.Response(200, json={"items": [{"numberId": "num_01", "phoneNumber": "+14155550142", "areaCode": "415"}]})
     )

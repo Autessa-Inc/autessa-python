@@ -4,9 +4,9 @@
 
 from autessa.core import AsyncAutessaClient, AutessaClient, AutessaError
 
-from ._rag import AsyncRag, Hit, Rag, Row, SearchResult, from_column_value, to_column_value, where
+from ._rag import AsyncRag, Hit, Rag, Row, SearchResult, from_column_value, row_text, to_column_value, where
 
-__version__ = "0.1.1"
+__version__ = "0.2.0"
 
 __all__ = [
     "Rag",
@@ -17,6 +17,7 @@ __all__ = [
     "where",
     "to_column_value",
     "from_column_value",
+    "row_text",
     "AutessaClient",
     "AsyncAutessaClient",
     "AutessaError",

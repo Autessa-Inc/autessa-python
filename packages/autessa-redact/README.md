@@ -111,6 +111,7 @@ hours. `language` (`en`, `es` or `auto`) on `create_item` and `chunked` reaches 
 ```python
 report = redact.get_evidence(item.item_id)            # signed JSON
 pdf = redact.get_evidence(item.item_id, format="pdf")  # PDF bytes
+report = redact.wait_for_evidence(item.item_id)       # waits until the second pass is done
 print(redact.verify_evidence(report))                # {'valid': True, 'itemId': ...}
 ```
 

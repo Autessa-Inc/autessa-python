@@ -27,7 +27,7 @@ from autessa.core import (
 )
 from autessa.core.models import ApprovalDecision, GetApprovalInput, RequestApprovalInput, RequestApprovalOutput
 
-__version__ = "0.1.1"
+__version__ = "0.2.0"
 
 __all__ = [
     "Approvals",
@@ -114,6 +114,29 @@ class Approvals(SyncFeature):
             what=f"approval {approval_id}",
         )
 
+    def request_and_wait(
+        self,
+        title: str,
+        *,
+        details: str | None = None,
+        approvers: Sequence[str] | None = None,
+        timeout: int = 3600,
+        session_id: str | None = None,
+        wait_timeout: float | None = None,
+        interval: float = 2.0,
+    ) -> ApprovalDecision:
+        """Send an approval request and wait for the answer, in one call.
+
+        ``timeout`` is how long people have to answer (then the decision is EXPIRED).
+        ``wait_timeout`` stops waiting earlier; the request then stays open.
+        """
+        ask = self.request(
+            title, details=details, approvers=approvers, timeout=timeout, session_id=session_id
+        )
+        if not ask.approval_id:
+            raise AutessaError("The server did not return an approval id.", code="INVALID_RESPONSE")
+        return self.wait(ask.approval_id, timeout=wait_timeout, interval=interval)
+
 
 class AsyncApprovals(AsyncFeature):
     """Async version of :class:`Approvals`."""
@@ -161,3 +184,26 @@ class AsyncApprovals(AsyncFeature):
             max_interval=15.0,
             what=f"approval {approval_id}",
         )
+
+    async def request_and_wait(
+        self,
+        title: str,
+        *,
+        details: str | None = None,
+        approvers: Sequence[str] | None = None,
+        timeout: int = 3600,
+        session_id: str | None = None,
+        wait_timeout: float | None = None,
+        interval: float = 2.0,
+    ) -> ApprovalDecision:
+        """Send an approval request and wait for the answer, in one call (async).
+
+        ``timeout`` is how long people have to answer (then the decision is EXPIRED).
+        ``wait_timeout`` stops waiting earlier; the request then stays open.
+        """
+        ask = await self.request(
+            title, details=details, approvers=approvers, timeout=timeout, session_id=session_id
+        )
+        if not ask.approval_id:
+            raise AutessaError("The server did not return an approval id.", code="INVALID_RESPONSE")
+        return await self.wait(ask.approval_id, timeout=wait_timeout, interval=interval)

@@ -22,26 +22,30 @@ autessa-messaging = { workspace = true }
 autessa-phone = { workspace = true }
 autessa-evals = { workspace = true }
 autessa-approvals = { workspace = true }
+autessa-bank = { workspace = true }
 autessa-cards = { workspace = true }
 autessa-agents = { workspace = true }
 autessa-synth = { workspace = true }
 autessa-sdk = { workspace = true }
+autessa = { workspace = true }
 autessa-cdk = { workspace = true }
 
 [dependency-groups]
 dev = [
   "autessa-core",
-  "autessa-firewall",
+  "autessa-firewall[testing]",
   "autessa-redact",
   "autessa-rag",
   "autessa-messaging",
   "autessa-phone",
   "autessa-evals",
   "autessa-approvals",
+  "autessa-bank",
   "autessa-cards",
   "autessa-agents",
   "autessa-synth",
   "autessa-sdk",
+  "autessa",
   "autessa-cdk",
   "pytest>=8.0",
   "pytest-asyncio>=0.24",

@@ -14,8 +14,10 @@ resolution-markers = [
 
 [manifest]
 members = [
+    "autessa",
     "autessa-agents",
     "autessa-approvals",
+    "autessa-bank",
     "autessa-cards",
     "autessa-cdk",
     "autessa-core",
@@ -72,6 +74,17 @@ wheels = [
 ]
 
 [[package]]
+name = "autessa"
+version = "0.2.0"
+source = { editable = "packages/autessa" }
+dependencies = [
+    { name = "autessa-sdk" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "autessa-sdk", editable = "packages/autessa-sdk" }]
+
+[[package]]
 name = "autessa-agents"
 source = { editable = "packages/autessa-agents" }
 dependencies = [
@@ -84,6 +97,16 @@ requires-dist = [{ name = "autessa-core", editable = "packages/autessa-core" }]
 [[package]]
 name = "autessa-approvals"
 source = { editable = "packages/autessa-approvals" }
+dependencies = [
+    { name = "autessa-core" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "autessa-core", editable = "packages/autessa-core" }]
+
+[[package]]
+name = "autessa-bank"
+source = { editable = "packages/autessa-bank" }
 dependencies = [
     { name = "autessa-core" },
 ]
@@ -159,8 +182,17 @@ dependencies = [
     { name = "autessa-core" },
 ]
 
+[package.optional-dependencies]
+testing = [
+    { name = "pyyaml" },
+]
+
 [package.metadata]
-requires-dist = [{ name = "autessa-core", editable = "packages/autessa-core" }]
+requires-dist = [
+    { name = "autessa-core", editable = "packages/autessa-core" },
+    { name = "pyyaml", marker = "extra == 'testing'", specifier = ">=6.0" },
+]
+provides-extras = ["testing"]
 
 [[package]]
 name = "autessa-messaging"
@@ -189,13 +221,15 @@ source = { virtual = "." }
 
 [package.dev-dependencies]
 dev = [
+    { name = "autessa" },
     { name = "autessa-agents" },
     { name = "autessa-approvals" },
+    { name = "autessa-bank" },
     { name = "autessa-cards" },
     { name = "autessa-cdk" },
     { name = "autessa-core" },
     { name = "autessa-evals" },
-    { name = "autessa-firewall" },
+    { name = "autessa-firewall", extra = ["testing"] },
     { name = "autessa-messaging" },
     { name = "autessa-phone" },
     { name = "autessa-rag" },
@@ -212,13 +246,15 @@ dev = [
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "autessa", editable = "packages/autessa" },
     { name = "autessa-agents", editable = "packages/autessa-agents" },
     { name = "autessa-approvals", editable = "packages/autessa-approvals" },
+    { name = "autessa-bank", editable = "packages/autessa-bank" },
     { name = "autessa-cards", editable = "packages/autessa-cards" },
     { name = "autessa-cdk", editable = "packages/autessa-cdk" },
     { name = "autessa-core", editable = "packages/autessa-core" },
     { name = "autessa-evals", editable = "packages/autessa-evals" },
-    { name = "autessa-firewall", editable = "packages/autessa-firewall" },
+    { name = "autessa-firewall", extras = ["testing"], editable = "packages/autessa-firewall" },
     { name = "autessa-messaging", editable = "packages/autessa-messaging" },
     { name = "autessa-phone", editable = "packages/autessa-phone" },
     { name = "autessa-rag", editable = "packages/autessa-rag" },
@@ -257,6 +293,7 @@ source = { editable = "packages/autessa-sdk" }
 dependencies = [
     { name = "autessa-agents" },
     { name = "autessa-approvals" },
+    { name = "autessa-bank" },
     { name = "autessa-cards" },
     { name = "autessa-core" },
     { name = "autessa-evals" },
@@ -272,6 +309,7 @@ dependencies = [
 requires-dist = [
     { name = "autessa-agents", editable = "packages/autessa-agents" },
     { name = "autessa-approvals", editable = "packages/autessa-approvals" },
+    { name = "autessa-bank", editable = "packages/autessa-bank" },
     { name = "autessa-cards", editable = "packages/autessa-cards" },
     { name = "autessa-core", editable = "packages/autessa-core" },
     { name = "autessa-evals", editable = "packages/autessa-evals" },

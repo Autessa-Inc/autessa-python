@@ -145,3 +145,39 @@ async def test_async_evals(opts):
         assert (await e.grade("x", [turn("USER", "hi")])).passed
         assert (await e.simulate(agent_id="ag_1")).status == "COMPLETED"
         assert [j.job_id async for j in e.list_jobs()] == ["a"]
+
+
+def _mock_grade_all(base):
+    """Three transcripts: x2 was graded by an earlier job that is still running."""
+    respx.post(f"{base}/clients/evaluations/jobs").mock(return_value=httpx.Response(200, json={
+        "job": {"jobId": "j2"},
+        "items": [{"itemId": "i1", "jobId": "j2", "status": "PENDING"},
+                  {"itemId": "i0", "jobId": "j1", "status": "RUNNING", "reused": True},
+                  {"itemId": "i3", "jobId": "j2", "status": "PENDING"}]}))
+    respx.get(f"{base}/clients/evaluations/jobs/j2").mock(return_value=httpx.Response(200, json={"job": {"jobId": "j2", "status": "COMPLETED"}}))
+    respx.get(f"{base}/clients/evaluations/jobs/j2/items").mock(return_value=httpx.Response(200, json={
+        "items": [{"itemId": "i3", "jobId": "j2", "status": "FAILED"}, {"itemId": "i1", "jobId": "j2", "status": "COMPLETED", "passed": True}],
+        "totalCount": 2, "page": 0, "pageSize": 50}))
+    return respx.get(f"{base}/clients/evaluations/items/i0").mock(side_effect=[
+        httpx.Response(200, json={"item": {"itemId": "i0", "jobId": "j1", "status": "RUNNING"}}),
+        httpx.Response(200, json={"item": {"itemId": "i0", "jobId": "j1", "status": "COMPLETED", "passed": False}})])
+
+
+_THREE = [{"agent_instructions": "Help.", "turns": [turn("USER", "hi")], "external_id": x} for x in ("x1", "x2", "x3")]
+
+
+@respx.mock
+def test_grade_all_waits_and_keeps_the_order(opts):
+    reused = _mock_grade_all(opts["base_url"])
+    result = Evals(**opts).grade_all(_THREE)
+    assert result.job.status == "COMPLETED"
+    assert [(i.item_id, i.status) for i in result.items] == [("i1", "COMPLETED"), ("i0", "COMPLETED"), ("i3", "FAILED")]
+    assert reused.call_count == 2
+
+
+@respx.mock
+async def test_async_grade_all(opts):
+    _mock_grade_all(opts["base_url"])
+    async with AsyncEvals(**opts) as evals:
+        job, items = await evals.grade_all(_THREE)
+    assert job.job_id == "j2" and [i.item_id for i in items] == ["i1", "i0", "i3"]

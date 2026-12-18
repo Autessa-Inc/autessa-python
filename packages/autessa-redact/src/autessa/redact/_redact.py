@@ -45,6 +45,7 @@ __all__ = [
     "ResendSource",
     "ChunkSpool",
     "MissingChunk",
+    "missing_chunks",
 ]
 
 #: The largest chunk the server accepts.
@@ -115,7 +116,7 @@ def _finalize_body(total_chunks: TotalChunks | None) -> dict[str, Any]:
     return {"totalChunks": out}
 
 
-def _missing_chunks(err: ValidationError) -> list[MissingChunk] | None:
+def missing_chunks(err: ValidationError) -> list[MissingChunk] | None:
     """The chunks a 422 ``MISSING_CHUNKS`` names, or None when the error is something else."""
     details = err.details or {}
     keys = ("missing", "missingByChannel", "missingSeqs")
@@ -224,6 +225,10 @@ def _job_done(job: RedactJob) -> bool:
 
 def _item_done(item: RedactItem) -> bool:
     return (item.status or "") in DONE_STATUSES
+
+
+def _evidence_done(evidence: Mapping[str, Any]) -> bool:
+    return evidence.get("status") != "VERIFYING"
 
 
 def _check_chunk(data: bytes, channel: int) -> None:
@@ -375,6 +380,18 @@ class Redact(SyncFeature):
             headers={"Accept": accept},
         )
 
+    def wait_for_evidence(
+        self, item_id: str, *, timeout: float | None = 600.0, interval: float = 2.0
+    ) -> dict[str, Any]:
+        """Wait until the second pass is done and return the evidence document.
+
+        Its ``status`` is then ``READY``, or ``UNAVAILABLE`` or ``FAILED`` with a ``reason``.
+        """
+        return wait_until(
+            lambda: self.get_evidence(item_id), _evidence_done, timeout=timeout, interval=interval,
+            what=f"evidence for item {item_id}",
+        )
+
     def verify_evidence(self, evidence: Mapping[str, Any]) -> dict[str, Any]:
         """Check an evidence document's signature: ``{"valid": bool, "itemId": ...}``.
 
@@ -487,7 +504,7 @@ class Redact(SyncFeature):
         try:
             data = self._request("POST", url, json=body)
         except ValidationError as err:
-            missing = _missing_chunks(err)
+            missing = missing_chunks(err)
             if missing is None:
                 raise
             if resend is None:
@@ -499,7 +516,7 @@ class Redact(SyncFeature):
             try:
                 data = self._request("POST", url, json=body)
             except ValidationError as again:
-                still = _missing_chunks(again)
+                still = missing_chunks(again)
                 if still is None:
                     raise
                 raise _missing_error(item_id, still, again, resent=True) from None
@@ -724,6 +741,18 @@ class AsyncRedact(AsyncFeature):
             headers={"Accept": accept},
         )
 
+    async def wait_for_evidence(
+        self, item_id: str, *, timeout: float | None = 600.0, interval: float = 2.0
+    ) -> dict[str, Any]:
+        """Wait until the second pass is done and return the evidence document (async).
+
+        Its ``status`` is then ``READY``, or ``UNAVAILABLE`` or ``FAILED`` with a ``reason``.
+        """
+        return await async_wait_until(
+            lambda: self.get_evidence(item_id), _evidence_done, timeout=timeout, interval=interval,
+            what=f"evidence for item {item_id}",
+        )
+
     async def verify_evidence(self, evidence: Mapping[str, Any]) -> dict[str, Any]:
         """Check an evidence document's signature (async). See :meth:`Redact.verify_evidence`."""
         return dict(await self._request("POST", "/clients/call-redaction/evidence/verify", json=dict(evidence)))
@@ -805,7 +834,7 @@ class AsyncRedact(AsyncFeature):
         try:
             data = await self._request("POST", url, json=body)
         except ValidationError as err:
-            missing = _missing_chunks(err)
+            missing = missing_chunks(err)
             if missing is None:
                 raise
             if resend is None:
@@ -819,7 +848,7 @@ class AsyncRedact(AsyncFeature):
             try:
                 data = await self._request("POST", url, json=body)
             except ValidationError as again:
-                still = _missing_chunks(again)
+                still = missing_chunks(again)
                 if still is None:
                     raise
                 raise _missing_error(item_id, still, again, resent=True) from None

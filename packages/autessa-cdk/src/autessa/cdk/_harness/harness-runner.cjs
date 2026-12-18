@@ -13433,7 +13433,10 @@ var FakeBank = class _FakeBank {
         name: t.name ?? null,
         merchantName: t.merchantName ?? null,
         pending: t.pending === true,
-        category: t.category ?? null
+        category: t.category ?? null,
+        originalDescription: t.originalDescription ?? null,
+        accountOwner: t.accountOwner ?? null,
+        counterparty: t.counterparty ?? null
       })),
       modified: [],
       removed: [],
@@ -15669,7 +15672,7 @@ var KEY_REQUIREMENTS = [
     feature: "Autessa CDK",
     action: "do this deploy step",
     key: "deploy",
-    need: 'The CDK uses deploy keys, which a company admin creates in Settings > Deploy keys. diff needs "Preview changes", deploy needs "Deploy", and chat --stage needs "Chat with agents from your machine"',
+    need: 'The CDK uses deploy keys, which a company admin creates in Settings > Deploy keys. diff needs "Preview changes", deploy needs "Deploy", chat --stage needs "Chat with agents from your machine", and publish needs "Publish to Marketplace"',
     setIn: SET_DEPLOY_KEY
   }
 ];
@@ -15883,7 +15886,7 @@ function sleep(ms, signal) {
     signal?.addEventListener("abort", onAbort, { once: true });
   });
 }
-var VERSION = "0.1.0";
+var VERSION = "0.2.0";
 var ITEM_KEYS = ["items", "jobs", "rows", "results", "matches", "files", "events", "tools", "numbers"];
 function itemsOf(body, key) {
   if (key) return Array.isArray(body[key]) ? body[key] : [];
@@ -16279,6 +16282,7 @@ var Variable = class {
 
 // src/config.ts
 var STAGES_FILES = ["autessa.stages.yaml", "autessa.stages.yml"];
+var DEFAULT_KEY_ENV = "AUTESSA_DEPLOY_KEY";
 async function importConfigFile(file, projectDir) {
   if (/\.m?ts$/.test(file)) {
     const { createJiti: createJiti2 } = await loadJiti(projectDir);
@@ -16361,7 +16365,8 @@ function resolveTargets(stages, sel) {
       stage: g.name,
       label: `${g.name}/${tenant}`,
       tenant,
-      deployKeyEnv: g.deployKeyEnv?.replace(/\{TENANT\}/g, tenant),
+      deployKeyEnv: g.deployKeyEnv ? g.deployKeyEnv.replace(/\{TENANT\}/g, tenant) : `${DEFAULT_KEY_ENV}_${tenant.toUpperCase().replace(/-/g, "_")}`,
+      fanout: g.name,
       variables: { ...g.variables ?? {} },
       drift: g.permissions?.drift,
       ...typeof g.allowPhonePurchase === "boolean" ? { allowPhonePurchase: g.allowPhonePurchase } : {},

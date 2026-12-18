@@ -30,10 +30,12 @@ __all__ = [
     "AsyncConversation",
     "Upload",
     "ConversationStatus",
+    "OutputMode",
 ]
 
 ConversationStatus = Literal["IN_PROGRESS", "CLOSED", "NOT_FOUND"]
 UploadKind = Literal["FILE", "IMAGE", "AUDIO"]
+OutputMode = Literal["TEXT", "AUDIO"]
 
 #: The Content-Type each upload link expects, by file extension, when the link doesn't name one.
 IMAGE_TYPES = {
@@ -118,6 +120,8 @@ def _execute_body(
     message: str | None,
     attachments: Sequence[Upload | Mapping[str, Any]] | None,
     prompt_variables: Mapping[str, str] | None,
+    environment_variables: Mapping[str, str] | None = None,
+    output_mode: OutputMode | None = None,
 ) -> dict[str, Any]:
     inputs: list[dict[str, Any]] = []
     if message and message.strip():
@@ -129,16 +133,19 @@ def _execute_body(
     body: dict[str, Any] = {"agentId": agent_id, "conversationId": conversation_id, "input": inputs}
     if prompt_variables:
         body["promptTemplateVariables"] = dict(prompt_variables)
+    if environment_variables:
+        body["environmentVariables"] = dict(environment_variables)
+    if output_mode:
+        body["executionOutputMode"] = output_mode
     return body
 
 
-def _create_body(agent_id: str, external_id: str | None, metadata: Mapping[str, Any] | None) -> dict[str, Any]:
-    body: dict[str, Any] = {"agentId": agent_id}
+def _first_turn_env(external_id: str | None, metadata: Mapping[str, Any] | None) -> dict[str, str]:
+    """Your own id and metadata, as the environment variables the agent's tools read."""
+    env = {k: str(v).lower() if isinstance(v, bool) else str(v) for k, v in (metadata or {}).items()}
     if external_id is not None:
-        body["externalId"] = external_id
-    if metadata:
-        body["metadata"] = dict(metadata)
-    return body
+        env["externalId"] = external_id
+    return env
 
 
 def _conversation_id(data: Any) -> str:
@@ -185,13 +192,23 @@ def _link(data: Any, kind: UploadKind, fallback: str | None) -> tuple[str, str, 
 
 
 class _Ids:
-    """Remembers which agent each conversation belongs to: every agents call needs the agent id."""
+    """Remembers which agent each conversation belongs to (every agents call needs the agent id), and the
+    variables to send with its first turn."""
 
     def __init__(self) -> None:
         self._by_conversation: dict[str, str] = {}
+        self._first_turn: dict[str, dict[str, str]] = {}
 
-    def remember(self, conversation_id: str, agent_id: str) -> None:
+    def remember(self, conversation_id: str, agent_id: str, env: dict[str, str] | None = None) -> None:
         self._by_conversation[conversation_id] = agent_id
+        if env:
+            self._first_turn[conversation_id] = env
+
+    def env_for(self, conversation_id: str, given: Mapping[str, str] | None) -> dict[str, str]:
+        return {**self._first_turn.get(conversation_id, {}), **(given or {})}
+
+    def sent(self, conversation_id: str) -> None:
+        self._first_turn.pop(conversation_id, None)
 
     def agent_for(self, conversation_id: str, agent_id: str | None) -> str:
         found = agent_id or self._by_conversation.get(conversation_id)
@@ -226,10 +243,14 @@ class Agents(SyncFeature):
         self._ids = _Ids()
 
     def create(self, agent_id: str, *, external_id: str | None = None, metadata: Mapping[str, Any] | None = None) -> str:
-        """Open a conversation with no first message. Returns its id."""
-        data = self._request("POST", "/clients/agents/execute-create", json=_create_body(agent_id, external_id, metadata))
+        """Open a conversation with no first message. Returns its id.
+
+        ``external_id`` and ``metadata`` reach the agent's tools as environment variables
+        (``externalId``, and one per metadata key) with the first message this client sends.
+        """
+        data = self._request("POST", "/clients/agents/execute-create", json={"agentId": agent_id})
         conversation_id = _conversation_id(data)
-        self._ids.remember(conversation_id, agent_id)
+        self._ids.remember(conversation_id, agent_id, _first_turn_env(external_id, metadata))
         return conversation_id
 
     def start(
@@ -241,11 +262,14 @@ class Agents(SyncFeature):
         metadata: Mapping[str, Any] | None = None,
         attachments: Sequence[Upload | Mapping[str, Any]] | None = None,
         prompt_variables: Mapping[str, str] | None = None,
+        environment_variables: Mapping[str, str] | None = None,
+        output_mode: OutputMode | None = None,
     ) -> AgentReply:
         """Start a conversation and send its first message. The reply carries ``conversation_id``."""
         conversation_id = self.create(agent_id, external_id=external_id, metadata=metadata)
         return self.send(conversation_id, message, agent_id=agent_id, attachments=attachments,
-                         prompt_variables=prompt_variables)
+                         prompt_variables=prompt_variables,
+                         environment_variables=environment_variables, output_mode=output_mode)
 
     def send(
         self,
@@ -255,14 +279,21 @@ class Agents(SyncFeature):
         agent_id: str | None = None,
         attachments: Sequence[Upload | Mapping[str, Any]] | None = None,
         prompt_variables: Mapping[str, str] | None = None,
+        environment_variables: Mapping[str, str] | None = None,
+        output_mode: OutputMode | None = None,
     ) -> AgentReply:
         """Send one message and wait for the agent's reply.
 
         ``agent_id`` is needed only for a conversation this client didn't start.
+        ``prompt_variables`` fill the prompt's template variables and ``environment_variables``
+        reach the agent's tools. ``output_mode`` is ``TEXT`` or ``AUDIO``.
         """
         agent = self._ids.agent_for(conversation_id, agent_id)
-        body = _execute_body(agent, conversation_id, message, attachments, prompt_variables)
-        return _reply(self._request("POST", "/clients/agents/execute", json=body), conversation_id)
+        env = self._ids.env_for(conversation_id, environment_variables)
+        body = _execute_body(agent, conversation_id, message, attachments, prompt_variables, env, output_mode)
+        reply = _reply(self._request("POST", "/clients/agents/execute", json=body), conversation_id)
+        self._ids.sent(conversation_id)
+        return reply
 
     def get(self, conversation_id: str, *, agent_id: str | None = None) -> ClientGetConversationResponse:
         """The conversation's details."""
@@ -337,11 +368,15 @@ class AsyncAgents(AsyncFeature):
 
     async def create(self, agent_id: str, *, external_id: str | None = None,
                      metadata: Mapping[str, Any] | None = None) -> str:
-        """Open a conversation with no first message. Returns its id."""
+        """Open a conversation with no first message. Returns its id.
+
+        ``external_id`` and ``metadata`` reach the agent's tools as environment variables
+        (``externalId``, and one per metadata key) with the first message this client sends.
+        """
         data = await self._request("POST", "/clients/agents/execute-create",
-                                   json=_create_body(agent_id, external_id, metadata))
+                                   json={"agentId": agent_id})
         conversation_id = _conversation_id(data)
-        self._ids.remember(conversation_id, agent_id)
+        self._ids.remember(conversation_id, agent_id, _first_turn_env(external_id, metadata))
         return conversation_id
 
     async def start(
@@ -353,11 +388,14 @@ class AsyncAgents(AsyncFeature):
         metadata: Mapping[str, Any] | None = None,
         attachments: Sequence[Upload | Mapping[str, Any]] | None = None,
         prompt_variables: Mapping[str, str] | None = None,
+        environment_variables: Mapping[str, str] | None = None,
+        output_mode: OutputMode | None = None,
     ) -> AgentReply:
         """Start a conversation and send its first message."""
         conversation_id = await self.create(agent_id, external_id=external_id, metadata=metadata)
         return await self.send(conversation_id, message, agent_id=agent_id, attachments=attachments,
-                               prompt_variables=prompt_variables)
+                               prompt_variables=prompt_variables,
+                               environment_variables=environment_variables, output_mode=output_mode)
 
     async def send(
         self,
@@ -367,11 +405,16 @@ class AsyncAgents(AsyncFeature):
         agent_id: str | None = None,
         attachments: Sequence[Upload | Mapping[str, Any]] | None = None,
         prompt_variables: Mapping[str, str] | None = None,
+        environment_variables: Mapping[str, str] | None = None,
+        output_mode: OutputMode | None = None,
     ) -> AgentReply:
         """Send one message and wait for the agent's reply."""
         agent = self._ids.agent_for(conversation_id, agent_id)
-        body = _execute_body(agent, conversation_id, message, attachments, prompt_variables)
-        return _reply(await self._request("POST", "/clients/agents/execute", json=body), conversation_id)
+        env = self._ids.env_for(conversation_id, environment_variables)
+        body = _execute_body(agent, conversation_id, message, attachments, prompt_variables, env, output_mode)
+        reply = _reply(await self._request("POST", "/clients/agents/execute", json=body), conversation_id)
+        self._ids.sent(conversation_id)
+        return reply
 
     async def get(self, conversation_id: str, *, agent_id: str | None = None) -> ClientGetConversationResponse:
         """The conversation's details."""
@@ -443,9 +486,12 @@ class Conversation:
         self.agents, self.agent_id, self.id = agents, agent_id, conversation_id
 
     def send(self, message: str, *, attachments: Sequence[Upload | Mapping[str, Any]] | None = None,
-             prompt_variables: Mapping[str, str] | None = None) -> AgentReply:
+             prompt_variables: Mapping[str, str] | None = None,
+             environment_variables: Mapping[str, str] | None = None,
+             output_mode: OutputMode | None = None) -> AgentReply:
         return self.agents.send(self.id, message, agent_id=self.agent_id, attachments=attachments,
-                                prompt_variables=prompt_variables)
+                                prompt_variables=prompt_variables,
+                                environment_variables=environment_variables, output_mode=output_mode)
 
     def get(self) -> ClientGetConversationResponse:
         return self.agents.get(self.id, agent_id=self.agent_id)
@@ -473,9 +519,12 @@ class AsyncConversation:
         self.agents, self.agent_id, self.id = agents, agent_id, conversation_id
 
     async def send(self, message: str, *, attachments: Sequence[Upload | Mapping[str, Any]] | None = None,
-                   prompt_variables: Mapping[str, str] | None = None) -> AgentReply:
+                   prompt_variables: Mapping[str, str] | None = None,
+                   environment_variables: Mapping[str, str] | None = None,
+                   output_mode: OutputMode | None = None) -> AgentReply:
         return await self.agents.send(self.id, message, agent_id=self.agent_id, attachments=attachments,
-                                      prompt_variables=prompt_variables)
+                                      prompt_variables=prompt_variables,
+                                      environment_variables=environment_variables, output_mode=output_mode)
 
     async def get(self) -> ClientGetConversationResponse:
         return await self.agents.get(self.id, agent_id=self.agent_id)

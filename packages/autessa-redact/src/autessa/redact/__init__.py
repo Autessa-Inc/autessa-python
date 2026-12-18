@@ -16,9 +16,10 @@ from ._redact import (
     Redact,
     ResendSource,
     TotalChunks,
+    missing_chunks,
 )
 
-__version__ = "0.1.1"
+__version__ = "0.2.0"
 
 __all__ = [
     "Redact",
@@ -30,6 +31,7 @@ __all__ = [
     "ResendSource",
     "ChunkSpool",
     "MissingChunk",
+    "missing_chunks",
     "MAX_CHUNK_BYTES",
     "DONE_STATUSES",
     "AutessaClient",

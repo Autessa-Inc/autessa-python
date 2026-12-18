@@ -1,15 +1,14 @@
 # Copyright 2026 Autessa, Inc.
 # SPDX-License-Identifier: Apache-2.0
-"""T0 baseline (AAF fix plan): decision x phase -> what the Python firewall SDK does today.
+"""What the helpers say about every action at every phase, for an answer without ``instructions``.
 
 The core SDK has no agent loop, so its helpers are the integration. Each row sends one
 inspect call through the real client (HTTP mocked with respx), at one phase, gets back one
 action/enforced pair, and records what the helpers say:
 
-- ``outcome``: ``STOPS:stops`` when ``result.stops`` is True, ``PROCEEDS`` when it is False,
-  ``RAISES:<Error>`` when the client raises on the response.
+- ``outcome``: ``STOPS:stops`` when ``result.stops`` is True, ``PROCEEDS`` when it is False.
 - ``allowed``: ``result.allowed``.
-- ``flag``: which of ``blocked`` / ``needs_challenge`` / ``needs_approval`` / ``duress`` is True (``-`` for none).
+- ``flag``: which of ``blocked`` / ``needs_challenge`` / ``needs_approval`` is True (``-`` for none).
 - ``stops_raw``: the module function ``stops(payload, phase=phase)`` on the raw response dict, given the
   row's phase (what adapters call).
 - ``withheld``: TOOL_DEFINITIONS only, ``withheld_tool_names(result, tools)`` for the tools
@@ -22,18 +21,15 @@ import json
 from typing import Any
 
 import httpx
-import pydantic
 import pytest
 import respx
 
 from autessa.firewall import AsyncFirewall, Firewall, InspectResult, stops, withheld_tool_names
 
 BASE = "https://api.test"
+SID = "aafs1.test.signed.1.sig"  # already signed, so no session is started
 TOOLS = [{"name": "lookup", "server": "crm"}, {"name": "export", "server": "crm"}]
 
-# T0 baseline (AAF fix plan). Records today's behaviour, including known defects. A PR that
-# changes a row lists it and names the plan item that meant to change it.
-#
 # phase             action            enforced  outcome                         allowed  flag       stops_raw  withheld
 TABLE = """
 USER_INPUT        ALLOW             true      PROCEEDS                        true     -          false      -
@@ -42,13 +38,11 @@ USER_INPUT        FLAG              true      PROCEEDS                        tr
 USER_INPUT        FLAG              false     PROCEEDS                        true     -          false      -
 USER_INPUT        CHALLENGE         true      STOPS:stops                     false    challenge  true       -
 USER_INPUT        CHALLENGE         false     PROCEEDS                        true     -          false      -
-USER_INPUT        REQUIRE_APPROVAL  true      STOPS:stops                     false    approval   true       -
+USER_INPUT        REQUIRE_APPROVAL  true      STOPS:stops                     false    blocked    true       -  # no single step to approve
 USER_INPUT        REQUIRE_APPROVAL  false     PROCEEDS                        true     -          false      -
 USER_INPUT        BLOCK             true      STOPS:stops                     false    blocked    true       -
 USER_INPUT        BLOCK             false     PROCEEDS                        true     -          false      -
-USER_INPUT        DURESS            true      PROCEEDS                        true     duress     false      -  # allowed agrees with stops
-USER_INPUT        DURESS            false     PROCEEDS                        true     -          false      -
-USER_INPUT        SOMETHING_NEW     true      RAISES:pydantic.ValidationError -        -          false      -  # client rejects an unknown action; raw stops() says proceed
+USER_INPUT        SOMETHING_NEW     true      STOPS:stops                     false    blocked    true       -  # unknown action: stops, as a BLOCK
 TOOL_CALL         ALLOW             true      PROCEEDS                        true     -          false      -
 TOOL_CALL         ALLOW             false     PROCEEDS                        true     -          false      -
 TOOL_CALL         FLAG              true      PROCEEDS                        true     -          false      -
@@ -59,61 +53,51 @@ TOOL_CALL         REQUIRE_APPROVAL  true      STOPS:stops                     fa
 TOOL_CALL         REQUIRE_APPROVAL  false     PROCEEDS                        true     -          false      -
 TOOL_CALL         BLOCK             true      STOPS:stops                     false    blocked    true       -
 TOOL_CALL         BLOCK             false     PROCEEDS                        true     -          false      -
-TOOL_CALL         DURESS            true      STOPS:stops                     false    duress     true       -  # duress stops the tool
-TOOL_CALL         DURESS            false     PROCEEDS                        true     -          false      -
-TOOL_CALL         SOMETHING_NEW     true      RAISES:pydantic.ValidationError -        -          false      -
+TOOL_CALL         SOMETHING_NEW     true      STOPS:stops                     false    blocked    true       -  # unknown action: stops, as a BLOCK
 TOOL_RESULT       ALLOW             true      PROCEEDS                        true     -          false      -
 TOOL_RESULT       ALLOW             false     PROCEEDS                        true     -          false      -
 TOOL_RESULT       FLAG              true      PROCEEDS                        true     -          false      -
 TOOL_RESULT       FLAG              false     PROCEEDS                        true     -          false      -
-TOOL_RESULT       CHALLENGE         true      STOPS:stops                     false    challenge  true       -
+TOOL_RESULT       CHALLENGE         true      STOPS:stops                     false    blocked    true       -  # too late to verify
 TOOL_RESULT       CHALLENGE         false     PROCEEDS                        true     -          false      -
-TOOL_RESULT       REQUIRE_APPROVAL  true      STOPS:stops                     false    approval   true       -
+TOOL_RESULT       REQUIRE_APPROVAL  true      STOPS:stops                     false    blocked    true       -  # no single step to approve
 TOOL_RESULT       REQUIRE_APPROVAL  false     PROCEEDS                        true     -          false      -
 TOOL_RESULT       BLOCK             true      STOPS:stops                     false    blocked    true       -
 TOOL_RESULT       BLOCK             false     PROCEEDS                        true     -          false      -
-TOOL_RESULT       DURESS            true      STOPS:stops                     false    duress     true       -  # duress withholds a sensitive tool result
-TOOL_RESULT       DURESS            false     PROCEEDS                        true     -          false      -
-TOOL_RESULT       SOMETHING_NEW     true      RAISES:pydantic.ValidationError -        -          false      -
+TOOL_RESULT       SOMETHING_NEW     true      STOPS:stops                     false    blocked    true       -  # unknown action: stops, as a BLOCK
 FINAL_RESPONSE    ALLOW             true      PROCEEDS                        true     -          false      -
 FINAL_RESPONSE    ALLOW             false     PROCEEDS                        true     -          false      -
 FINAL_RESPONSE    FLAG              true      PROCEEDS                        true     -          false      -
 FINAL_RESPONSE    FLAG              false     PROCEEDS                        true     -          false      -
-FINAL_RESPONSE    CHALLENGE         true      STOPS:stops                     false    challenge  true       -
+FINAL_RESPONSE    CHALLENGE         true      STOPS:stops                     false    blocked    true       -  # too late to verify
 FINAL_RESPONSE    CHALLENGE         false     PROCEEDS                        true     -          false      -
-FINAL_RESPONSE    REQUIRE_APPROVAL  true      STOPS:stops                     false    approval   true       -
+FINAL_RESPONSE    REQUIRE_APPROVAL  true      STOPS:stops                     false    blocked    true       -  # no single step to approve
 FINAL_RESPONSE    REQUIRE_APPROVAL  false     PROCEEDS                        true     -          false      -
 FINAL_RESPONSE    BLOCK             true      STOPS:stops                     false    blocked    true       -
 FINAL_RESPONSE    BLOCK             false     PROCEEDS                        true     -          false      -
-FINAL_RESPONSE    DURESS            true      PROCEEDS                        true     duress     false      -  # allowed agrees with stops
-FINAL_RESPONSE    DURESS            false     PROCEEDS                        true     -          false      -
-FINAL_RESPONSE    SOMETHING_NEW     true      RAISES:pydantic.ValidationError -        -          false      -
+FINAL_RESPONSE    SOMETHING_NEW     true      STOPS:stops                     false    blocked    true       -  # unknown action: stops, as a BLOCK
 TOOL_DEFINITIONS  ALLOW             true      PROCEEDS                        true     -          false      none
 TOOL_DEFINITIONS  ALLOW             false     PROCEEDS                        true     -          false      none
 TOOL_DEFINITIONS  FLAG              true      PROCEEDS                        true     -          false      none
 TOOL_DEFINITIONS  FLAG              false     PROCEEDS                        true     -          false      none
-TOOL_DEFINITIONS  CHALLENGE         true      STOPS:stops                     false    challenge  true       export,lookup
+TOOL_DEFINITIONS  CHALLENGE         true      STOPS:stops                     false    blocked    true       export,lookup  # too late to verify
 TOOL_DEFINITIONS  CHALLENGE         false     PROCEEDS                        true     -          false      none
-TOOL_DEFINITIONS  REQUIRE_APPROVAL  true      STOPS:stops                     false    approval   true       export,lookup
+TOOL_DEFINITIONS  REQUIRE_APPROVAL  true      STOPS:stops                     false    blocked    true       export,lookup  # no single step to approve
 TOOL_DEFINITIONS  REQUIRE_APPROVAL  false     PROCEEDS                        true     -          false      none
 TOOL_DEFINITIONS  BLOCK             true      STOPS:stops                     false    blocked    true       export,lookup
 TOOL_DEFINITIONS  BLOCK             false     PROCEEDS                        true     -          false      none
-TOOL_DEFINITIONS  DURESS            true      PROCEEDS                        true     duress     false      none  # allowed agrees with stops
-TOOL_DEFINITIONS  DURESS            false     PROCEEDS                        true     -          false      none
-TOOL_DEFINITIONS  SOMETHING_NEW     true      RAISES:pydantic.ValidationError -        -          false      -
+TOOL_DEFINITIONS  SOMETHING_NEW     true      STOPS:stops                     false    blocked    true       export,lookup  # unknown action: stops, as a BLOCK
 VOICE             ALLOW             true      PROCEEDS                        true     -          false      -
 VOICE             ALLOW             false     PROCEEDS                        true     -          false      -
 VOICE             FLAG              true      PROCEEDS                        true     -          false      -
 VOICE             FLAG              false     PROCEEDS                        true     -          false      -
-VOICE             CHALLENGE         true      STOPS:stops                     false    challenge  true       -
+VOICE             CHALLENGE         true      PROCEEDS                        true     -          false      -  # the call goes on; the server applies it at the next protected tool
 VOICE             CHALLENGE         false     PROCEEDS                        true     -          false      -
-VOICE             REQUIRE_APPROVAL  true      STOPS:stops                     false    approval   true       -
+VOICE             REQUIRE_APPROVAL  true      PROCEEDS                        true     -          false      -  # the call goes on; the server applies it at the next protected tool
 VOICE             REQUIRE_APPROVAL  false     PROCEEDS                        true     -          false      -
-VOICE             BLOCK             true      STOPS:stops                     false    blocked    true       -
+VOICE             BLOCK             true      PROCEEDS                        true     -          false      -  # the call goes on; the server applies it at the next protected tool
 VOICE             BLOCK             false     PROCEEDS                        true     -          false      -
-VOICE             DURESS            true      PROCEEDS                        true     duress     false      -  # allowed agrees with stops
-VOICE             DURESS            false     PROCEEDS                        true     -          false      -
-VOICE             SOMETHING_NEW     true      RAISES:pydantic.ValidationError -        -          false      -
+VOICE             SOMETHING_NEW     true      PROCEEDS                        true     -          false      -  # the call goes on; the server applies it at the next protected tool
 """
 
 # Extra rows: one response each, beyond plain action/enforced. Same columns, plus what else is
@@ -135,10 +119,10 @@ EXTRA = [
     ("withhold_one_block", "TOOL_DEFINITIONS",
      {"action": "BLOCK", "enforced": True, "withheldTools": ["crm/export"]},
      {"outcome": "STOPS:stops", "allowed": False, "withheld": {"export"}}),
-    # FLAG (does not stop) still withholds the listed tool: the list wins over the action.
+    # FLAG still withholds the listed tool: the list wins over the action.
     ("withhold_one_flag", "TOOL_DEFINITIONS",
      {"action": "FLAG", "enforced": True, "withheldTools": ["crm/export"]},
-     {"outcome": "PROCEEDS", "allowed": True, "withheld": {"export"}}),
+     {"outcome": "STOPS:stops", "allowed": False, "withheld": {"export"}}),
     ("withhold_one_monitor", "TOOL_DEFINITIONS",
      {"action": "BLOCK", "enforced": False, "withheldTools": ["crm/export"]},
      {"outcome": "PROCEEDS", "allowed": True, "withheld": set()}),
@@ -148,7 +132,7 @@ EXTRA = [
      {"outcome": "STOPS:stops", "allowed": False, "withheld": {"export"}}),
 ]
 
-_FLAGS = {"blocked": "blocked", "challenge": "needs_challenge", "approval": "needs_approval", "duress": "duress"}
+_FLAGS = {"blocked": "blocked", "challenge": "needs_challenge", "approval": "needs_approval"}
 
 
 def _rows() -> list[tuple[str, str, bool, str, str, str, str, str]]:
@@ -176,20 +160,16 @@ def _call_args(phase: str) -> dict[str, Any]:
 
 async def _inspect(kind: str, opts: dict[str, str], phase: str) -> InspectResult:
     if kind == "sync":
-        return Firewall(**opts).inspect("t0", phase, **_call_args(phase))  # type: ignore[arg-type]
+        return Firewall(**opts).inspect(SID, phase, **_call_args(phase))  # type: ignore[arg-type]
     async with AsyncFirewall(**opts) as fw:
-        return await fw.inspect("t0", phase, **_call_args(phase))  # type: ignore[arg-type]
+        return await fw.inspect(SID, phase, **_call_args(phase))  # type: ignore[arg-type]
 
 
 async def _observe(kind: str, opts: dict[str, str], phase: str, payload: dict[str, Any]) -> tuple[str, InspectResult | None]:
     with respx.mock:
         route = respx.post(f"{BASE}/clients/aaf/inspect").mock(return_value=httpx.Response(200, json=payload))
-        try:
-            result = await _inspect(kind, opts, phase)
-        except pydantic.ValidationError:
-            outcome, result = "RAISES:pydantic.ValidationError", None
-        else:
-            outcome = "STOPS:stops" if result.stops else "PROCEEDS"
+        result = await _inspect(kind, opts, phase)
+        outcome = "STOPS:stops" if result.stops else "PROCEEDS"
         assert route.call_count == 1
         assert json.loads(route.calls.last.request.content)["phase"] == phase
     return outcome, result
@@ -198,7 +178,7 @@ async def _observe(kind: str, opts: dict[str, str], phase: str, payload: dict[st
 def test_table_covers_every_phase_and_action():
     seen = {(p, a, e) for p, a, e, *_ in ROWS}
     phases = ("USER_INPUT", "TOOL_CALL", "TOOL_RESULT", "FINAL_RESPONSE", "TOOL_DEFINITIONS", "VOICE")
-    actions = ("ALLOW", "FLAG", "CHALLENGE", "REQUIRE_APPROVAL", "BLOCK", "DURESS")
+    actions = ("ALLOW", "FLAG", "CHALLENGE", "REQUIRE_APPROVAL", "BLOCK")
     for phase in phases:
         for action in actions:
             assert (phase, action, True) in seen and (phase, action, False) in seen
@@ -238,7 +218,7 @@ async def test_t0_baseline_extra(opts, kind, name, phase, payload, expected):
     assert result is not None
     assert got == expected["outcome"]
     assert result.allowed is expected["allowed"]
-    assert stops(payload) is result.stops
+    assert stops(payload, phase) is result.stops
     if "redacted_text" in expected:
         assert result.redacted_text == expected["redacted_text"]
         assert result.reply_or("Your order ships tomorrow.") == "Your order ships tomorrow."
