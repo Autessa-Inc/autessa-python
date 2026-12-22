@@ -709,4 +709,6 @@ def _project_apps(root: Path) -> list[dict[str, Any]]:
     from .build import load_project
 
     frag, _ = load_project(root)
-    return [a for a in (frag.get("apps") or []) if a.get("dir")]
+    # App constructs are in resources.customApps; autessa.yaml lists its apps at the top level. build reads both too.
+    apps = list((frag.get("resources") or {}).get("customApps") or []) + list(frag.get("apps") or [])
+    return [a for a in apps if a.get("dir")]

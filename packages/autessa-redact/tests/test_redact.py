@@ -423,3 +423,71 @@ def test_missing_chunks_reads_the_error():
     err = ValidationError("Missing.", status=422, code="MISSING_CHUNKS", details={"missing": [{"channel": 1, "seq": 4}]})
     assert missing_chunks(err) == [(1, 4)]
     assert missing_chunks(ValidationError("Bad.", code="BAD_REQUEST")) is None
+
+
+def _failing_last_chunk(item_id):
+    """The first chunk is taken, the next one is refused."""
+    respx.post(f"{BASE}/clients/call-redaction/items").mock(return_value=httpx.Response(200, json={"itemId": item_id}))
+    respx.put(url__regex=rf"{BASE}/clients/call-redaction/items/{item_id}/chunks/\d+").mock(
+        side_effect=[httpx.Response(200, json={}), httpx.Response(400, json={"errors": ["Bad chunk"]})]
+    )
+    return respx.post(f"{BASE}/clients/call-redaction/items/{item_id}/finalize").mock(return_value=httpx.Response(200, json={}))
+
+
+@respx.mock
+def test_a_failed_last_chunk_deletes_the_spool(opts):
+    fin = _failing_last_chunk("itm_f")
+    up = Redact(**opts).chunked("mulaw", 8000, chunk_bytes=2)
+    up.write(b"aab")
+    with pytest.raises(ValidationError, match="Bad chunk"):
+        up.finish()
+    assert up._spool.closed and fin.call_count == 0
+
+
+@respx.mock
+async def test_async_failed_last_chunk_deletes_the_spool(opts):
+    fin = _failing_last_chunk("itm_f")
+    async with AsyncRedact(**opts) as r:
+        up = await r.chunked("mulaw", 8000, chunk_bytes=2)
+        await up.write(b"aab")
+        with pytest.raises(ValidationError, match="Bad chunk"):
+            await up.finish()
+    assert up._spool.closed and fin.call_count == 0
+
+
+@respx.mock
+async def test_an_error_in_the_with_block_deletes_the_spool(opts):
+    respx.post(f"{BASE}/clients/call-redaction/items").mock(return_value=httpx.Response(200, json={"itemId": "itm_w"}))
+    with pytest.raises(KeyError):
+        with Redact(**opts).chunked("mulaw", 8000) as up:
+            raise KeyError("caller")
+    assert up._spool.closed
+    async with AsyncRedact(**opts) as r:
+        with pytest.raises(KeyError):
+            async with await r.chunked("mulaw", 8000) as aup:
+                raise KeyError("caller")
+    assert aup._spool.closed
+
+
+@respx.mock
+async def test_close_gives_up_and_deletes_the_spool(opts):
+    respx.post(f"{BASE}/clients/call-redaction/items").mock(return_value=httpx.Response(200, json={"itemId": "itm_c"}))
+    respx.put(url__regex=rf"{BASE}/clients/call-redaction/items/itm_c/chunks/\d+").mock(return_value=httpx.Response(200, json={}))
+    fin = respx.post(f"{BASE}/clients/call-redaction/items/itm_c/finalize").mock(return_value=httpx.Response(200, json={}))
+    up = Redact(**opts).chunked("mulaw", 8000, chunk_bytes=2)
+    up.write(b"aab")
+    up.close()
+    up.close()
+    assert up._spool.closed
+    with pytest.raises(RuntimeError):
+        up.write(b"late")
+    with pytest.raises(RuntimeError, match="closed"):
+        up.finish()
+    async with AsyncRedact(**opts) as r:
+        aup = await r.chunked("mulaw", 8000, chunk_bytes=2)
+        await aup.write(b"aab")
+        aup.close()
+        assert aup._spool.closed
+        with pytest.raises(RuntimeError, match="closed"):
+            await aup.finish()
+    assert fin.call_count == 0

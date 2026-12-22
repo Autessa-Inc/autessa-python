@@ -991,6 +991,7 @@ class _ChunkBuffers:
         self.bytes_sent = 0
         self.result: RedactItem | None = None
         self.finished = False
+        self.closed = False
 
     def add(self, data: bytes, channel: int) -> None:
         if self.finished:
@@ -1013,6 +1014,16 @@ class _ChunkBuffers:
                 chunk = bytes(buf)
                 buf.clear()
                 yield self._take(channel, chunk)
+
+    def start_finish(self) -> None:
+        if self.closed:
+            raise RuntimeError("This upload is closed.")
+        self.finished = True
+
+    def close(self) -> None:
+        self.finished = self.closed = True
+        for buf in self.buffers.values():
+            buf.clear()
 
     def totals(self) -> TotalChunks:
         """Chunks sent: a bare count for mono, per channel for stereo."""
@@ -1079,11 +1090,11 @@ class ChunkedUpload:
         """Send the rest, finalize, and return the item (redacted, if ``wait``).
 
         Chunks the server reports missing are sent once more from a temporary
-        spool file, which is deleted when finalize returns.
+        spool file, which is deleted when this returns or raises.
         """
-        self.flush()
-        self._state.finished = True
+        self._state.start_finish()
         try:
+            self.flush()
             self._state.result = self._redact.finalize(
                 self.item_id, total_chunks=self._state.totals(), resend=self._spool, wait=wait, timeout=timeout
             )
@@ -1091,12 +1102,23 @@ class ChunkedUpload:
             self._spool.close()
         return self._state.result
 
+    def close(self) -> None:
+        """Give up on this upload and delete its temporary audio file.
+
+        For an upload you won't :meth:`finish` (which deletes the file itself). The item is not
+        finalized. Safe to call more than once, and after :meth:`finish`.
+        """
+        self._state.close()
+        self._spool.close()
+
     def __enter__(self) -> ChunkedUpload:
         return self
 
     def __exit__(self, exc_type: object, *exc: object) -> None:
         if exc_type is None and not self._state.finished:
             self.finish()
+        else:
+            self.close()
 
 
 class AsyncChunkedUpload:
@@ -1145,9 +1167,9 @@ class AsyncChunkedUpload:
 
     async def finish(self, *, wait: bool = True, timeout: float | None = 900.0) -> RedactItem:
         """Send the rest, finalize (sending missing chunks once more), and return the item."""
-        await self.flush()
-        self._state.finished = True
+        self._state.start_finish()
         try:
+            await self.flush()
             self._state.result = await self._redact.finalize(
                 self.item_id, total_chunks=self._state.totals(), resend=self._spool, wait=wait, timeout=timeout
             )
@@ -1155,9 +1177,20 @@ class AsyncChunkedUpload:
             self._spool.close()
         return self._state.result
 
+    def close(self) -> None:
+        """Give up on this upload and delete its temporary audio file.
+
+        For an upload you won't :meth:`finish` (which deletes the file itself). The item is not
+        finalized. Safe to call more than once, and after :meth:`finish`.
+        """
+        self._state.close()
+        self._spool.close()
+
     async def __aenter__(self) -> AsyncChunkedUpload:
         return self
 
     async def __aexit__(self, exc_type: object, *exc: object) -> None:
         if exc_type is None and not self._state.finished:
             await self.finish()
+        else:
+            self.close()

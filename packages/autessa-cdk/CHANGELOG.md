@@ -2,6 +2,10 @@
 
 All notable changes to this package are listed here. This project uses semantic versioning.
 
+## Unreleased
+
+- `autessa-cdk dev` serves apps defined with `App` in `autessa.config.py`. Before, it stopped with "This project has no apps to serve."
+
 ## 0.2.0 (unreleased)
 
 - `FirewallPolicy` accepts the settings `scanEveryToolCall`, `sensitiveDataOut`, `session` and `toolResults`.

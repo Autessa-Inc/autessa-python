@@ -123,3 +123,28 @@ def test_vendored_runner_matches_its_provenance():
         assert hashlib.sha256((folder / name).read_bytes()).hexdigest() == entry["sha256"], (
             f"{name} changed since it was vendored: re-run node scripts/vendor-harness.mjs in autessa-js")
     assert "## yaml" in (folder / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("config", ["autessa.config.py", "autessa.yaml"])
+def test_dev_serves_the_projects_apps(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, config: str) -> None:
+    import json
+
+    from autessa.cdk import harness
+
+    (tmp_path / "web").mkdir()
+    (tmp_path / "web" / "index.html").write_text("<h1>hi</h1>", encoding="utf-8")
+    (tmp_path / config).write_text(
+        "from autessa.cdk import App, Project\nproject = Project('desk')\nApp(project, 'Web', dir='web', out_dir='dist')\n"
+        if config.endswith(".py")
+        else "metadata: { name: desk }\napps:\n  - { logicalId: Web, dir: web, outDir: dist }\n",
+        encoding="utf-8",
+    )
+    specs = []
+
+    def runner(argv, env):
+        specs.append(json.loads(Path(argv[-1]).read_text(encoding="utf-8")))
+        return 0
+
+    monkeypatch.setattr(harness.subprocess, "call", runner)
+    assert harness.dev(tmp_path, models="stub") == 0
+    assert specs[0]["apps"] == [{"logicalId": "Web", "dir": "web", "outDir": "dist"}]
