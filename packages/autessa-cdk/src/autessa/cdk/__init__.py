@@ -4,7 +4,7 @@
 test them locally, then deploy them to one or many tenants with ``autessa-cdk``.
 """
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 
 from .constructs import (  # noqa: E402
     LEVELS,

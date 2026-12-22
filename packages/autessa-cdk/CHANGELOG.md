@@ -2,11 +2,11 @@
 
 All notable changes to this package are listed here. This project uses semantic versioning.
 
-## Unreleased
+## 0.2.1 (unreleased)
 
 - `autessa-cdk dev` serves apps defined with `App` in `autessa.config.py`. Before, it stopped with "This project has no apps to serve."
 
-## 0.2.0 (unreleased)
+## 0.2.0
 
 - `FirewallPolicy` accepts the settings `scanEveryToolCall`, `sensitiveDataOut`, `session` and `toolResults`.
 - `autessa-cdk publish --stage X` publishes what a stage has deployed to the Marketplace, as the listing in `autessa.listing.yaml`: the listing is created the first time, then gets a new version each time. `--listing-version`, `--changelog`, `--release draft|company|review`, `--notes` and `--json`. It needs the stage's deploy key with "Publish to Marketplace" (`MARKETPLACE_PUBLISH`), and takes one stage, not a fanout group.

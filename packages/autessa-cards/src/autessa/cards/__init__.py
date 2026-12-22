@@ -16,7 +16,7 @@ from ._details import CardDetails
 from ._summary import PENDING_STATUSES, format_money, is_pending, model_summary, scrub_card_numbers
 from .tools import CARD_TOOL_NAMES, CardTool, card_tools
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 
 __all__ = [
     "AutessaCards",

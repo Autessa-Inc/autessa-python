@@ -2,7 +2,11 @@
 
 All notable changes to this package are listed here. This project uses semantic versioning.
 
-## 0.2.0 (unreleased)
+## 0.2.1 (unreleased)
+
+- No code changes. Released together with the other packages in this repo.
+
+## 0.2.0
 
 - Added: `result.decide()` (and `decide(verdict)`) says what to do with a step, from the server's
   `instructions`: what to show, what to give the model, whether to wait, whether to end the turn.

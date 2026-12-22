@@ -2,12 +2,12 @@
 
 All notable changes to this package are listed here. This project uses semantic versioning.
 
-## Unreleased
+## 0.2.1 (unreleased)
 
 - `ChunkedUpload.close()` and `AsyncChunkedUpload.close()`: give up on an upload and delete its temporary audio file.
 - `ChunkedUpload` and `AsyncChunkedUpload` delete their temporary audio file when the last chunk fails to send in `finish()`, and when a `with` block ends in an error. Before, the file stayed open.
 
-## 0.2.0 (unreleased)
+## 0.2.0
 
 - `wait_for_evidence`: wait for the second pass and get the evidence document.
 - `missing_chunks`: the chunks a refused finalize says are missing.

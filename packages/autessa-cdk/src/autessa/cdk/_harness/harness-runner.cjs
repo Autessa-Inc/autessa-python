@@ -15886,7 +15886,7 @@ function sleep(ms, signal) {
     signal?.addEventListener("abort", onAbort, { once: true });
   });
 }
-var VERSION = "0.2.0";
+var VERSION = "0.2.2";
 var ITEM_KEYS = ["items", "jobs", "rows", "results", "matches", "files", "events", "tools", "numbers"];
 function itemsOf(body, key) {
   if (key) return Array.isArray(body[key]) ? body[key] : [];
