@@ -659,7 +659,7 @@ def deployed_chat(
     firewall setting (it is created the first time), then talks to it. Its tools, table and MCP server are the ones
     deployed to the stage, and they run in Autessa. Nothing is deployed: deploy history and rollback don't change.
     ``agent`` is the agent's logicalId or name. Call :meth:`DeployedChat.close` when done."""
-    from autessa.core import AutessaClient, AutessaError
+    from autessa.core import AutessaClient, AutessaError, extra_headers_from_env, merge_headers
 
     root = Path(root).resolve()
     env = os.environ if env is None else env
@@ -674,7 +674,7 @@ def deployed_chat(
     manifest = build(root, skip_build=True).manifest
     agents = [a for a in (manifest.get("resources") or {}).get("agents") or [] if isinstance(a, Mapping)]
     entry = next((a for a in agents if a.get("logicalId") == agent), None) \
-        or next((a for a in agents if (a.get("name") or a.get("logicalId")) == agent), None)
+        or next((a for a in agents if _agent_name(a) == agent), None)
     if entry is None:
         known = ", ".join(str(a.get("logicalId")) for a in agents) or "none"
         raise HarnessError(f"No agent \"{agent}\" in this project. Agents: {known}.")
@@ -695,7 +695,7 @@ def deployed_chat(
         key,
         base_url=env.get("AUTESSA_BASE_URL") or None,
         feature="harness-chat",
-        headers={TENANT_HEADER: target.tenant} if target.tenant else None,
+        headers=merge_headers(extra_headers_from_env(env), {TENANT_HEADER: target.tenant} if target.tenant else {}),
     )
     try:
         client.request("PUT", _HARNESS_AGENT_PATH, json=body)
@@ -712,3 +712,10 @@ def _project_apps(root: Path) -> list[dict[str, Any]]:
     # App constructs are in resources.customApps; autessa.yaml lists its apps at the top level. build reads both too.
     apps = list((frag.get("resources") or {}).get("customApps") or []) + list(frag.get("apps") or [])
     return [a for a in apps if a.get("dir")]
+
+
+def _agent_name(entry: Mapping[str, Any]) -> Any:
+    """An agent's name: in its settings, where the deploy reads it (a top-level name from an older file too)."""
+    settings = entry.get("agent")
+    name = settings.get("name") if isinstance(settings, Mapping) else None
+    return name or entry.get("name") or entry.get("logicalId")

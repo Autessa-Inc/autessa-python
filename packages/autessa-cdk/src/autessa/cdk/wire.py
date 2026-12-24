@@ -19,7 +19,7 @@ import copy
 from collections.abc import Callable, Mapping
 from typing import Any
 
-__all__ = ["to_server_manifest", "RESOURCE_KINDS"]
+__all__ = ["to_server_manifest", "column_value", "RESOURCE_KINDS"]
 
 #: Resource kinds the deploy API takes, in apply order.
 RESOURCE_KINDS = (
@@ -35,6 +35,17 @@ RESOURCE_KINDS = (
     "externalConnectors",
     "phoneNumbers",
     "appKeys",
+    "workQueues",
+    "content",
+    "upgradeSteps",
+    "liveCounts",
+    "changeLogs",
+    "bucketFeeds",
+    "checks",
+    "uploadTables",
+    "notifyTargets",
+    "metrics",
+    "alarms",
 )
 
 _PRINCIPAL_TYPES = {"ROLE": "ROLE", "GROUP": "TEAM", "TEAM": "TEAM", "MEMBER": "USER", "USER": "USER", "COMPANY": "COMPANY"}
@@ -44,57 +55,91 @@ def _drop_none(d: Mapping[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in d.items() if v is not None and v != [] and v != {}}
 
 
-def _default_value(column_type: str, value: Any) -> dict[str, Any]:
-    if isinstance(value, bool):
-        return {"columnType": column_type, "booleanValue": value}
-    if isinstance(value, int):
-        return {"columnType": column_type, "integerValue": value}
-    if isinstance(value, float):
-        return {"columnType": column_type, "floatValue": value}
-    if isinstance(value, (list, tuple)):
-        return {"columnType": column_type, "multiSelectValue": list(value)}
-    return {"columnType": column_type, "textValue": str(value)}
+def column_value(column_type: str, value: Any) -> dict[str, Any]:
+    """A column's default as the platform stores a value: ``{columnType, integerValue | textValue | ...}``.
+
+    A mapping is already that typed value and is kept as it is. Raises ``ValueError`` for a default that isn't of the
+    column's type.
+    """
+    if isinstance(value, Mapping):
+        return dict(value)
+    out: dict[str, Any] = {"columnType": column_type}
+    if column_type in ("INTEGER", "FLOAT"):
+        number = value.strip() if isinstance(value, str) else value
+        if isinstance(number, bool) or not isinstance(number, (int, float, str)):
+            raise ValueError(f"default {value!r} is not a number")
+        try:
+            if column_type == "INTEGER":
+                out["integerValue"] = number if isinstance(number, int) else int(number)
+            else:
+                out["floatValue"] = float(number)
+        except ValueError:
+            raise ValueError(f"default {value!r} is not a number") from None
+    elif column_type == "BOOLEAN":
+        out["booleanValue"] = value is True or (isinstance(value, str) and value.strip().lower() == "true")
+    elif column_type == "MULTI_SELECT":
+        values = value if isinstance(value, (list, tuple)) else [value]
+        out["multiSelectValue"] = [_text(v) for v in values]
+    else:
+        out["textValue"] = _text(value)
+    return out
+
+
+def _text(value: Any) -> str:
+    return ("true" if value else "false") if isinstance(value, bool) else str(value)
 
 
 def _column(col: Mapping[str, Any], vectorized: set[str]) -> dict[str, Any]:
     if "columnName" in col:
         return dict(col)
     ctype = col.get("type")
-    out = {
+    out: dict[str, Any] = {
         "columnName": col.get("name"),
         "columnType": ctype,
-        "required": False if col.get("nullable") is None else not col["nullable"],
+        "columnComment": col.get("comment"),
+        "required": None if col.get("nullable") is None else not col["nullable"],
+        "defaultValue": None if col.get("default") is None else column_value(str(ctype), col["default"]),
         "indexed": col.get("indexed"),
-        "masked": bool(col.get("masked") or col.get("sensitive")) or None,
+        # Only masked seals the column; sensitive is a label the platform keeps with it.
+        "masked": col.get("masked"),
+        "wordSearch": col.get("wordSearch"),
+        "integerBits": col.get("integerBits"),
+        # A foreign key names another project table by logical id; the deploy creates that table first.
+        "isForeignKey": True if col.get("references") is not None else None,
+        "foreignKeyTableId": col.get("references"),
+        "sensitive": col.get("sensitive"),
         "allowedValues": col.get("options"),
         "vectorizeField": True if col.get("name") in vectorized else None,
     }
-    if col.get("nullable") is None:
-        out.pop("required")
-    if col.get("default") is not None:
-        out["defaultValue"] = _default_value(str(ctype), col["default"])
     return _drop_none(out)
 
 
 def _trigger(trg: Mapping[str, Any]) -> dict[str, Any]:
-    out = {k: v for k, v in trg.items() if k not in ("logicalId", "tableRef")}
-    return _drop_none(out)
+    # An empty updateDbActionConfig is a setting too, so only unset values are left out.
+    return {k: v for k, v in trg.items() if k not in ("logicalId", "tableRef") and v is not None}
 
 
 def _table(t: Mapping[str, Any], triggers: list[dict[str, Any]]) -> dict[str, Any]:
     if "schema" in t:
         return dict(t)
+    # A table's triggers deploy in its schema; triggerRefs names them.
+    trigger_refs = [x["logicalId"] for x in triggers if x.get("logicalId")]
     vectorized = set(t.get("vectorize") or [])
     schema = _drop_none(
         {
             "tableName": t.get("name") or t["logicalId"],
+            # The platform's kind of table; vectorizeField on each column says what is embedded.
+            "dbType": "KNOWLEDGE_BASE" if t.get("knowledgeBase") else t.get("dbType"),
             "columnDefinitions": [_column(c, vectorized) for c in t.get("columns") or []],
-            "dbTriggers": [_trigger(x) for x in triggers] or None,
-            "knowledgeBase": t.get("knowledgeBase"),
             "indexes": t.get("indexes"),
+            "tags": t.get("tags"),
+            "appendOnly": t.get("appendOnly"),
+            "dbTriggers": [_trigger(x) for x in triggers] or None,
         }
     )
-    return _drop_none({"logicalId": t["logicalId"], "schema": schema, "seedData": t.get("seedData")})
+    return _drop_none(
+        {"logicalId": t["logicalId"], "schema": schema, "seedData": t.get("seedData"), "triggerRefs": trigger_refs}
+    )
 
 
 def _tool(t: Mapping[str, Any], source_hash: Callable[[str], str | None]) -> dict[str, Any]:
@@ -119,6 +164,17 @@ def _tool(t: Mapping[str, Any], source_hash: Callable[[str], str | None]) -> dic
         if digest:
             out["source"] = {"path": src, "hash": digest}
     return _drop_none(out)
+
+
+def _content(c: Mapping[str, Any], source_hash: Callable[[str], str | None]) -> dict[str, Any]:
+    out = {k: v for k, v in c.items() if k not in ("source", "sourceHash")}
+    src = c.get("source")
+    path = src.get("path") if isinstance(src, Mapping) else src
+    if path:
+        out["source"] = {"path": path, "hash": c.get("sourceHash") or source_hash(str(path))}
+    elif isinstance(src, Mapping):
+        out["source"] = dict(src)
+    return out
 
 
 def _type(t: Mapping[str, Any], source_hash: Callable[[str], str | None]) -> dict[str, Any]:
@@ -187,6 +243,7 @@ def _permissions(perms: Mapping[str, Any], warnings: list[str]) -> dict[str, Any
                     "description": r.get("description"),
                     "tablePolicies": r.get("tablePolicies"),
                     "assignments": r.get("assignments"),
+                    "members": r.get("members"),
                     "permissions": r.get("permissions"),
                 }
             )
@@ -206,7 +263,13 @@ def _permissions(perms: Mapping[str, Any], warnings: list[str]) -> dict[str, Any
             entry: dict[str, Any] = {"table": rule.get("tableRef"), "role": role}
             if rule.get("predicate") is not None:
                 entry["rowPredicate"] = rule["predicate"]
-            if ops & {"WRITE", "DELETE"}:
+            if rule.get("columnRules"):
+                entry["columnRules"] = rule["columnRules"]
+            # Read-only leaves writeCheck out: the platform stores none given as NONE.
+            if rule.get("writePredicate") is not None:
+                entry["writeCheck"] = "CUSTOM"
+                entry["writePredicate"] = rule["writePredicate"]
+            elif ops & {"WRITE", "DELETE"}:
                 entry["writeCheck"] = "SAME_AS_READ"
             rls.append(entry)
         if not rule.get("roles"):
@@ -220,10 +283,18 @@ def _permissions(perms: Mapping[str, Any], warnings: list[str]) -> dict[str, Any
             {
                 "logicalId": s["logicalId"],
                 "keyName": s.get("name") or s["logicalId"],
-                "resources": [g["resource"] for g in s.get("grants") or [] if g.get("resource")],
+                "resources": list(dict.fromkeys(g["resource"] for g in s.get("grants") or [] if g.get("resource"))),
             }
         )
-    return _drop_none({"grants": grants, "roles": roles, "rowLevelSecurity": rls, "apiKeyScopes": scopes})
+    return _drop_none(
+        {
+            "grants": grants,
+            "roles": roles,
+            "rowLevelSecurity": rls,
+            "apiKeyScopes": scopes,
+            "roleOnlyTables": perms.get("roleOnlyTables"),
+        }
+    )
 
 
 def _variables(variables: Any) -> dict[str, Any]:
@@ -280,6 +351,8 @@ def to_server_manifest(
                 out.append(_table(item, triggers_by_table.pop(item["logicalId"], [])))
             elif kind == "tools":
                 out.append(_tool(item, source_hash))
+            elif kind == "content":
+                out.append(_content(item, source_hash))
             elif kind == "types":
                 out.append(_type(item, source_hash))
             elif kind == "secretRefs":
@@ -293,8 +366,9 @@ def to_server_manifest(
                     policy = policies.get(ref)
                     setting = (policy or {}).get("policy") or (policy or {}).get("setting") or {}
                     firewall.append({"logicalId": f"{ref}.{agent['logicalId']}", "agent": agent["logicalId"], "setting": setting})
-                if agent.get("name") and isinstance(agent.get("agent"), dict):
-                    agent["agent"].setdefault("name", agent.pop("name"))
+                if agent.get("name") and isinstance(agent.get("agent", {}), dict):
+                    # The agent's name belongs to its settings, as the deploy creates it from them.
+                    agent["agent"] = {"name": agent.pop("name"), **(agent.get("agent") or {})}
                 out.append(agent)
             elif kind == "managers":
                 mgr = dict(item)

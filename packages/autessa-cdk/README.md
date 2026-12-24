@@ -100,6 +100,7 @@ Or start from a template: `autessa-cdk init agent order-desk`, then `cd order-de
 | `diff --stage X` | Shows what a deploy would change. Marks **WIDENS**, **WILL PURCHASE**, **ADOPT** and **DELETES DATA** |
 | `deploy --stage X` | Applies the project and waits for it to finish |
 | `rollback --stage X` | Goes back to the previous deployment |
+| `remove --stage X` | Removes the whole project from a stage, after showing what goes and asking for the project's name |
 | `deployments --stage X` | Lists past deployments |
 | `pull --stage X` | Exports a tenant into project files |
 | `publish --stage X` | Publishes what the stage has deployed to the Marketplace, as the listing in `autessa.listing.yaml` |

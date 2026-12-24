@@ -2,7 +2,12 @@
 
 All notable changes to this package are listed here. This project uses semantic versioning.
 
-## 0.2.1 (unreleased)
+## 0.3.0
+
+- Extra request headers: add a header of your own to every request, for networks that put a proxy in front of outside services.
+- The generated models follow the current API.
+
+## 0.2.1
 
 - No code changes. Released together with the other packages in this repo.
 

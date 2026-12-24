@@ -66,14 +66,25 @@ def normalize_placeholders(node: Any) -> Any:
         return {k: normalize_placeholders(v) for k, v in node.items()}
     return node
 
-#: Reference fields that must name another resource's logical id.
+#: Reference fields that must name another resource's logical id. (A tool's connectorRefs may also name a connection
+#: the tenant already has, by its id, so they are not checked here.)
+_TABLE, _QUEUE, _TOOL = ("tables", "table"), ("workQueues", "work queue"), ("tools", "tool")
+#: What each field of these kinds must name.
+_KIND_REFS = {
+    "liveCounts": {"table": _TABLE},
+    "changeLogs": {"table": _TABLE},
+    "bucketFeeds": {"queue": _QUEUE, "tool": _TOOL, "fileTools": _TOOL, "connectionTools": _TOOL},
+    "checks": {"queue": _QUEUE, "tool": _TOOL},
+    "uploadTables": {"table": _TABLE, "queue": _QUEUE, "tool": _TOOL},
+    "notifyTargets": {"senderTools": _TOOL, "adminTools": _TOOL},
+}
+
 _REF_FIELDS = (
     "toolRefs",
     "boundTools",
     "verifierToolId",
     "agentRefs",
     "tableRefs",
-    "connectorRefs",
     "triggerRefs",
     "mcpServerRef",
     "autessaDbTableRef",
@@ -86,7 +97,7 @@ _REF_FIELDS = (
 
 
 #: What a project can name with ``{{ref:...}}``.
-_REFERABLE_KINDS = ("tables", "tools", "agents", "managers", "scheduledEvents", "webhooks", "mcpServers", "externalConnectors")
+_REFERABLE_KINDS = ("tables", "tools", "agents", "managers", "scheduledEvents", "webhooks", "mcpServers", "externalConnectors", "workQueues")
 _REF_TOKEN = re.compile(r"\{\{\s*ref:([A-Za-z][A-Za-z0-9_.-]*)\s*\}\}")
 
 
@@ -262,7 +273,7 @@ def _all_logical_ids(frag: Mapping[str, Any]) -> dict[str, str]:
         add(kind, items)
     for kind, items in (frag.get("permissions") or {}).items():
         # Server-shaped grants and row-level security entries have no logicalId.
-        add(kind, [i for i in items or [] if kind == "roles" or "logicalId" in i])
+        add(kind, [i for i in items or [] if kind == "roles" or (isinstance(i, Mapping) and "logicalId" in i)])
     add("firewallPolicies", frag.get("firewallPolicies"))
     add("apps", frag.get("apps"))
     return ids
@@ -291,6 +302,23 @@ def _check_refs(frag: Mapping[str, Any], ids: Mapping[str, str]) -> None:
         for scope in key.get("scopes") or []:
             if scope.get("ref") not in ids:
                 problems.append(f"{key['logicalId']}.scopes points to {scope.get('ref')!r}, which is not in the project")
+    for content in (frag.get("resources") or {}).get("content") or []:
+        if ids.get(str(content.get("table"))) != "tables":
+            problems.append(f"{content['logicalId']}.table points to {content.get('table')!r}, which is not a project table")
+    for step in (frag.get("resources") or {}).get("upgradeSteps") or []:
+        if ids.get(str(step.get("tool"))) != "tools":
+            problems.append(f"{step['logicalId']}.tool points to {step.get('tool')!r}, which is not a project tool")
+    for kind, fields in _KIND_REFS.items():
+        for entry in (frag.get("resources") or {}).get(kind) or []:
+            for field_name, (wanted, called) in fields.items():
+                value = entry.get(field_name)
+                for ref in value if isinstance(value, list) else [value]:
+                    if ref is not None and ids.get(str(ref)) != wanted:
+                        problems.append(f"{entry['logicalId']}.{field_name} points to {ref!r}, which is not a project {called}")
+    for kind, called in (("changeLogs", "change logs"), ("uploadTables", "upload tables")):
+        tables = [e.get("table") for e in (frag.get("resources") or {}).get(kind) or []]
+        for twice in sorted({str(t) for t in tables if tables.count(t) > 1}):
+            problems.append(f"The table {twice!r} has two {called}")
     walk(frag.get("firewallPolicies"), "")
     perms = frag.get("permissions") or {}
     walk(perms.get("rowLevelSecurity"), "")
@@ -302,12 +330,150 @@ def _check_refs(frag: Mapping[str, Any], ids: Mapping[str, str]) -> None:
         for g in scope.get("grants") or []:
             if g.get("resource") not in ids:
                 problems.append(f"{scope.get('logicalId')} grants {g.get('resource')!r}, which is not in the project")
+    role_only = perms.get("roleOnlyTables") or []
+    for table in role_only:
+        if ids.get(str(table)) != "tables":
+            problems.append(f"roleOnlyTables names {table!r}, which is not a project table")
+    for role in perms.get("roles") or []:
+        table = (role.get("members") or {}).get("table")
+        if table is None:
+            continue
+        if ids.get(str(table)) != "tables":
+            problems.append(f"{role['logicalId']}.members points to {table!r}, which is not a project table")
+        elif table not in role_only:
+            problems.append(
+                f"{role['logicalId']}.members come from {table!r}, so give it role_only=True. "
+                "Otherwise anyone who can write to it could give themselves the role"
+            )
     for rls in perms.get("rowLevelSecurity") or []:
         for role in (rls.get("roles") or []) + ([rls["role"]] if rls.get("role") else []):
             if role not in ids:
                 problems.append(f"{rls.get('logicalId')}.roles points to {role!r}, which is not in the project")
     if problems:
         raise BuildError("Some references are broken:\n  " + "\n  ".join(problems))
+
+
+#: The ids a trigger's action names, in its execution request.
+_TRIGGER_TARGETS = (
+    ("invokeToolActionConfig", "toolExecutionRequest", "toolId"),
+    ("invokeAgentActionConfig", "agentExecutionRequest", "agentId"),
+    ("invokeManagerActionConfig", "managerExecutionRequest", "managerId"),
+)
+
+
+def _check_dependencies(frag: Mapping[str, Any], ids: Mapping[str, str]) -> None:
+    """Refuse what a resource needs deployed first (``resourceDependencies``) or a trigger runs, when it isn't in the
+    project. The checks before this one name most broken references more exactly; this catches the rest."""
+    problems: list[str] = []
+    for lid, needs in (frag.get("resourceDependencies") or {}).items():
+        if lid not in ids:
+            problems.append(f"resourceDependencies names {lid!r}, which is not in the project")
+        for ref in needs or []:
+            if isinstance(ref, str) and ref not in ids and not _PLACEHOLDER.search(ref):
+                problems.append(f"{lid} refers to {ref!r}, which is not in the project")
+    for trg in (frag.get("resources") or {}).get("triggers") or []:
+        for key, request, field_name in _TRIGGER_TARGETS:
+            ref = ((trg.get(key) or {}).get(request) or {}).get(field_name)
+            if isinstance(ref, str) and ref not in ids and not _PLACEHOLDER.search(ref):
+                problems.append(f"Trigger {trg.get('logicalId')} runs {ref!r}, which is not in the project")
+    if problems:
+        raise BuildError("Some references are broken:\n  " + "\n  ".join(problems))
+
+
+def _check_upload_keys(frag: Mapping[str, Any]) -> None:
+    """Upload keys act with no person behind them, so the role they act under must be the narrowest kind: held by
+    nobody, and only able to write its own table. The deploy API refuses anything wider; this says so at build."""
+    perms = frag.get("permissions") or {}
+    roles = {r.get("logicalId"): r for r in perms.get("roles") or [] if isinstance(r, Mapping)}
+    problems: list[str] = []
+    for upload in (frag.get("resources") or {}).get("uploadTables") or []:
+        keys = upload.get("uploadKeys")
+        if keys is None:
+            continue
+        where = f'Upload table "{upload.get("logicalId")}": uploadKeys '
+        if not isinstance(keys, Mapping) or not keys.get("managedBy") or not keys.get("actsAs"):
+            problems.append(where + "needs managedBy (the project role whose people make the keys) and actsAs (the "
+                            "project role the keys act under).")
+            continue
+        if not upload.get("uploadKeysOnly"):
+            problems.append(where + "needs uploadKeysOnly, so its keys can only send files.")
+        managed_by, acts_as, table = str(keys["managedBy"]), str(keys["actsAs"]), str(upload.get("table"))
+        if managed_by == acts_as:
+            problems.append(where + "needs two roles: the keys can't act under the role of the people who make them.")
+            continue
+        if managed_by not in roles:
+            problems.append(where + f'managedBy names "{managed_by}", which isn\'t a project role.')
+        role = roles.get(acts_as)
+        if role is None:
+            problems.append(where + f'actsAs names "{acts_as}", which isn\'t a project role.')
+            continue
+        narrow = where + f'actsAs role "{acts_as}" must be only "{table}_WRITE": '
+        if role.get("assignments") or role.get("members") is not None:
+            problems.append(narrow + "nobody may hold it but the keys.")
+            continue
+        wider = [p for p in role.get("permissions") or [] if _squash(str(p).strip()) != _squash(f"{table}_WRITE")]
+        if wider:
+            problems.append(narrow + f'it also has "{wider[0]}".')
+            continue
+        policies = role.get("tablePolicies") or []
+        others = [t for t in (p.get("table") or p.get("tableRef") for p in policies) if t != table]
+        if others:
+            problems.append(narrow + f'it also reaches table "{others[0]}".')
+            continue
+        if len(policies) > 1:
+            problems.append(narrow + "it has more than one policy.")
+            continue
+        rls_tables = []
+        for rule in perms.get("rowLevelSecurity") or []:
+            if acts_as == rule.get("role") or acts_as in (rule.get("roles") or []):
+                rls_tables.append(rule.get("table") or rule.get("tableRef"))
+        if any(t != table for t in rls_tables):
+            problems.append(narrow + f'rowLevelSecurity gives it table "{next(t for t in rls_tables if t != table)}".')
+            continue
+        if not policies and not role.get("permissions") and not rls_tables:
+            problems.append(narrow + "it has no policy, so its keys couldn't add a file.")
+    if problems:
+        raise BuildError("Upload keys are set up wrong:\n  " + "\n  ".join(problems))
+
+
+#: A metric name the platform keeps for itself.
+_RESERVED_METRIC_NAMES = ("ProjectAlarmsInAlarm",)
+
+
+def _check_metrics(frag: Mapping[str, Any]) -> None:
+    """The project's metrics and alarms, checked together the way the deploy API does."""
+    res = frag.get("resources") or {}
+    metrics = [m for m in res.get("metrics") or [] if isinstance(m, Mapping)]
+    alarms = [a for a in res.get("alarms") or [] if isinstance(a, Mapping)]
+    problems: list[str] = []
+    if len(metrics) > 50:
+        problems.append(f"The project declares {len(metrics)} metrics; at most 50.")
+    if len(alarms) > 50:
+        problems.append(f"The project declares {len(alarms)} alarms; at most 50.")
+    by_name: dict[str, Mapping[str, Any]] = {}
+    by_id: dict[str, Mapping[str, Any]] = {}
+    for m in metrics:
+        name = str(m.get("name") or m.get("logicalId"))
+        if name.lower() in (n.lower() for n in _RESERVED_METRIC_NAMES):
+            problems.append(f'Metric "{m.get("logicalId")}": "{name}" is a name the platform keeps for its own metrics. Pick another.')
+        if name.lower() in by_name:
+            problems.append(f'Two metrics are named "{name}".')
+        by_name.setdefault(name.lower(), m)
+        by_id[str(m.get("logicalId"))] = m
+    names = {str(m.get("name") or m.get("logicalId")): m for m in metrics}
+    for a in alarms:
+        watched = str(a.get("metric"))
+        m = names.get(watched) or by_id.get(watched)
+        if m is None:
+            problems.append(f'Alarm "{a.get("logicalId")}" watches "{watched}", which isn\'t one of the project\'s metrics.')
+            continue
+        for dim in a.get("dimensions") or {}:
+            if dim not in (m.get("dimensions") or []):
+                problems.append(
+                    f'Alarm "{a.get("logicalId")}": the metric "{m.get("name") or m.get("logicalId")}" has no dimension "{dim}".'
+                )
+    if problems:
+        raise BuildError("Metrics and alarms are set up wrong:\n  " + "\n  ".join(problems))
 
 
 def _app_sources(root: Path, app: Mapping[str, Any], run_build: bool) -> list[tuple[str, bytes]]:
@@ -387,6 +553,8 @@ def build(root: Path | str = ".", *, skip_build: bool = False, fragment: Mapping
     resources_ = frag.setdefault("resources", {})
     ids = _all_logical_ids(frag)
     _check_refs(frag, ids)
+    _check_upload_keys(frag)
+    _check_metrics(frag)
 
     files: dict[str, tuple[str, bytes]] = {}
 
@@ -395,7 +563,7 @@ def build(root: Path | str = ".", *, skip_build: bool = False, fragment: Mapping
         files[digest] = (rel, data)
         return digest
 
-    for kind in ("tools", "types"):
+    for kind in ("tools", "types", "content"):
         for item in resources_.get(kind) or []:
             src = item.get("source")
             if isinstance(src, Mapping):  # already {path, hash}: hash the file on disk again
@@ -419,8 +587,9 @@ def build(root: Path | str = ".", *, skip_build: bool = False, fragment: Mapping
         spec: dict[str, Any] = {"logicalId": app["logicalId"], "name": app.get("name") or app["logicalId"]}
         if app.get("description"):
             spec["description"] = app["description"]
-        spec.update(files=app_files, publish=app.get("publish", True),
-                    deleteMissingFiles=app.get("deleteMissingFiles", True))
+        spec.update(files=app_files, publish=app.get("publish", True))
+        if app.get("deleteMissingFiles") is not None:  # left out, the platform deletes missing files
+            spec["deleteMissingFiles"] = app["deleteMissingFiles"]
         entry = app.get("entry")
         if entry not in (None, DEFAULT_APP_ENTRY):
             if not any(f["path"] == entry for f in app_files):
@@ -433,6 +602,8 @@ def build(root: Path | str = ".", *, skip_build: bool = False, fragment: Mapping
         if grants is not None:
             spec["grants"] = grants
         apps.append(spec)
+
+    _check_dependencies(frag, ids)
 
     by_path = {rel: digest for digest, (rel, _data) in files.items()}
     file_refs = [

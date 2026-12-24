@@ -79,6 +79,7 @@ class _FakeModelTurns:
     def __init__(self, status: int = 200) -> None:
         self.requests: list[dict] = []
         self.keys: list[str] = []
+        self.extra: list[str | None] = []
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -86,6 +87,7 @@ class _FakeModelTurns:
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 fake.requests.append({"path": self.path, "body": body})
                 fake.keys.append(self.headers.get("Authorization", ""))
+                fake.extra.append(self.headers.get("X-Example"))
                 if status == 422:
                     out, code = {"error": {"code": "NEEDS_DEPLOYED_AGENT", "message": "Needs the tenant."}}, 422
                 elif status != 200:
@@ -131,6 +133,16 @@ def models(monkeypatch):
     yield start
     for fake in servers:
         fake.close()
+
+
+@needs_node
+def test_extra_headers_go_with_the_local_runners_model_turns(project, models, monkeypatch):
+    fake = models()
+    monkeypatch.setenv("AUTESSA_EXTRA_HEADERS", '{"X-Example": "on"}')
+    h, conversation = chat(project, "OrderDeskAgent")
+    with h:
+        assert conversation.send("Where is order A1?").ok
+    assert set(fake.extra) == {"on"} and set(fake.keys) == {"test-model-key"}
 
 
 @needs_node

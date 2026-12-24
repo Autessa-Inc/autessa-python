@@ -56,6 +56,7 @@ data = client.request("GET", "/clients/aaf/events", params={"limit": 5})
 |---|---|
 | `api_key` | `AUTESSA_API_KEY` |
 | `base_url` | `AUTESSA_BASE_URL`, else `https://api.autessa.com` |
+| `headers` | Extra headers on every request, over the ones in `AUTESSA_EXTRA_HEADERS` (a JSON object, like `{"X-Example": "value"}`) |
 | `timeout` | 30 seconds |
 | `max_attempts` | 5 (retries on 429, 502, 503, 504 and network errors; honors `Retry-After`) |
 

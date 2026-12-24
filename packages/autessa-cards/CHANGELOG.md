@@ -2,7 +2,11 @@
 
 All notable changes to this package are listed here. This project uses semantic versioning.
 
-## 0.2.1 (unreleased)
+## 0.3.0
+
+No code changes. Released together with the other packages in this repo.
+
+## 0.2.1
 
 - No code changes. Released together with the other packages in this repo.
 

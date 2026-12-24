@@ -97,6 +97,75 @@
           "items": {
             "$ref": "#/$defs/ManifestV2_appKey"
           }
+        },
+        "workQueues": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ManifestV2_workQueue"
+          }
+        },
+        "content": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ManifestV2_content"
+          }
+        },
+        "upgradeSteps": {
+          "type": "array",
+          "description": "Run in this order, after the deploy.",
+          "items": {
+            "$ref": "#/$defs/ManifestV2_upgradeStep"
+          }
+        },
+        "liveCounts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ManifestV2_liveCount"
+          }
+        },
+        "changeLogs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ManifestV2_changeLog"
+          }
+        },
+        "bucketFeeds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ManifestV2_bucketFeed"
+          }
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ManifestV2_check"
+          }
+        },
+        "uploadTables": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ManifestV2_uploadTable"
+          }
+        },
+        "notifyTargets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ManifestV2_notifyTarget"
+          }
+        },
+        "metrics": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "$ref": "#/$defs/ManifestV2_metric"
+          }
+        },
+        "alarms": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "$ref": "#/$defs/ManifestV2_alarm"
+          }
         }
       }
     },
@@ -146,6 +215,66 @@
           "$ref": "#/$defs/ManifestV2_resource"
         }
       ]
+    },
+    "ManifestV2_alarm": {
+      "type": "object",
+      "required": [
+        "logicalId",
+        "metric",
+        "comparison",
+        "threshold"
+      ],
+      "description": "When a project metric needs a person. ALARM while each of the last periods whole periods breaches; the state shows on the Deployments page.",
+      "properties": {
+        "logicalId": {
+          "$ref": "#/$defs/ManifestV2_logicalId"
+        },
+        "metric": {
+          "type": "string",
+          "description": "A project metric's name or logicalId."
+        },
+        "dimensions": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Only these values; absent = all together."
+        },
+        "statistic": {
+          "enum": [
+            "SUM",
+            "MAX"
+          ],
+          "description": "SUM: no data is 0. MAX: no data never breaches."
+        },
+        "threshold": {
+          "type": "number"
+        },
+        "comparison": {
+          "enum": [
+            "GT",
+            "GTE",
+            "LT",
+            "LTE"
+          ]
+        },
+        "periods": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 60
+        },
+        "periodSeconds": {
+          "type": "integer",
+          "minimum": 60,
+          "maximum": 86400,
+          "multipleOf": 60,
+          "description": "periods x periodSeconds is at most one day."
+        },
+        "description": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
     },
     "ManifestV2_apiKeyScope": {
       "type": "object",
@@ -390,6 +519,195 @@
       },
       "additionalProperties": false
     },
+    "ManifestV2_bucketFeed": {
+      "type": "object",
+      "required": [
+        "logicalId",
+        "queue",
+        "tool"
+      ],
+      "description": "What to do with files that arrive in a bucket the company connects. Each new file is put on queue once and handled by tool. The company adds the buckets in the tenant, through a script of one of connectionTools; a deploy never changes them.",
+      "properties": {
+        "logicalId": {
+          "$ref": "#/$defs/ManifestV2_logicalId"
+        },
+        "queue": {
+          "$ref": "#/$defs/ManifestV2_logicalId"
+        },
+        "tool": {
+          "$ref": "#/$defs/ManifestV2_logicalId"
+        },
+        "stage": {
+          "type": "string",
+          "description": "The queue stage its items get."
+        },
+        "fileTools": {
+          "type": "array",
+          "maxItems": 50,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/ManifestV2_logicalId"
+          },
+          "description": "Tools whose scripts may read, tag and write files. The handling tool always may."
+        },
+        "connectionTools": {
+          "type": "array",
+          "maxItems": 50,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/ManifestV2_logicalId"
+          },
+          "description": "Tools whose scripts may add, change, test and stop connections."
+        },
+        "checkEveryMinutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1440,
+          "description": "How often a watched bucket is checked. Default 5."
+        },
+        "fullCheckEveryHours": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 720,
+          "description": "How often all of a watched bucket is read again, for replaced files and names that sort before the newest. Default 24."
+        },
+        "maxAttempts": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "timeoutSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 43200
+        }
+      },
+      "additionalProperties": false
+    },
+    "ManifestV2_changeLog": {
+      "type": "object",
+      "required": [
+        "logicalId",
+        "table",
+        "columns"
+      ],
+      "description": "Keeps every change to these columns of a project table: the old and new value, who and when, written together with the change. Entries can't be edited or deleted, and they are sealed so that tampering shows. A masked column's changes are kept without its value. One per table.",
+      "properties": {
+        "logicalId": {
+          "$ref": "#/$defs/ManifestV2_logicalId"
+        },
+        "table": {
+          "$ref": "#/$defs/ManifestV2_logicalId"
+        },
+        "columns": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 200,
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "ManifestV2_check": {
+      "type": "object",
+      "required": [
+        "logicalId",
+        "queue",
+        "tool",
+        "everySeconds"
+      ],
+      "description": "A tool the platform runs again and again, to find and fix what got stuck. Never two runs at once; after failures it runs less often.",
+      "properties": {
+        "logicalId": {
+          "$ref": "#/$defs/ManifestV2_logicalId"
+        },
+        "queue": {
+          "$ref": "#/$defs/ManifestV2_logicalId",
+          "description": "Best one of its own, so other work can't hold it up."
+        },
+        "tool": {
+          "$ref": "#/$defs/ManifestV2_logicalId",
+          "description": "Gets event CHECK and the check's name."
+        },
+        "everySeconds": {
+          "type": "integer",
+          "minimum": 15,
+          "maximum": 86400
+        },
+        "timeoutSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 43200
+        }
+      },
+      "additionalProperties": false
+    },
+    "ManifestV2_content": {
+      "type": "object",
+      "required": [
+        "logicalId",
+        "table",
+        "key"
+      ],
+      "description": "Rows the project ships into one of its tables. Rows are added once, never deleted, and never added again after the tenant deletes them.",
+      "properties": {
+        "logicalId": {
+          "$ref": "#/$defs/ManifestV2_logicalId"
+        },
+        "table": {
+          "$ref": "#/$defs/ManifestV2_logicalId"
+        },
+        "key": {
+          "type": "string",
+          "description": "The SHORT_TEXT column that names each row for good."
+        },
+        "policy": {
+          "$ref": "#/$defs/ManifestV2_contentPolicy"
+        },
+        "columns": {
+          "type": "object",
+          "description": "A column's own policy, where it differs.",
+          "additionalProperties": {
+            "$ref": "#/$defs/ManifestV2_contentPolicy"
+          }
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "source": {
+          "type": "object",
+          "description": "Instead of rows: a JSON file with the list of rows.",
+          "required": [
+            "hash"
+          ],
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "hash": {
+              "$ref": "#/$defs/ManifestV2_sha256"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "ManifestV2_contentPolicy": {
+      "enum": [
+        "OFFER",
+        "UPDATE_UNLESS_EDITED",
+        "REPLACE",
+        "ADD"
+      ],
+      "description": "What a release does to an existing row's column. OFFER (default): the tenant accepts, declines or merges each new version. UPDATE_UNLESS_EDITED: follows the project until the tenant edits it. REPLACE: always the project's. ADD: only set when the row is added."
+    },
     "ManifestV2_fileRef": {
       "type": "object",
       "required": [
@@ -462,6 +780,57 @@
         "PUBLISH"
       ]
     },
+    "ManifestV2_liveCount": {
+      "type": "object",
+      "required": [
+        "logicalId",
+        "table",
+        "columns"
+      ],
+      "description": "A count of a project table's rows by some of its columns, kept current as rows change. The table's aggregate calls that only count by and filter on these columns answer from it, for anyone who may see every row. At most 10 per table.",
+      "properties": {
+        "logicalId": {
+          "$ref": "#/$defs/ManifestV2_logicalId"
+        },
+        "table": {
+          "$ref": "#/$defs/ManifestV2_logicalId"
+        },
+        "columns": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 12,
+          "description": "SHORT_TEXT, SINGLE_SELECT, INTEGER, BOOLEAN or reference columns. First the one most questions name one value of. Leave out columns with a value per row, or list them with only.",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "column",
+                  "only"
+                ],
+                "properties": {
+                  "column": {
+                    "type": "string"
+                  },
+                  "only": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Text columns, LONG_TEXT too. Tell apart only not set, empty and these values; [] is set or not."
+                  }
+                },
+                "additionalProperties": false
+              }
+            ]
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "ManifestV2_logicalId": {
       "type": "string",
       "pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,99}$",
@@ -473,6 +842,90 @@
           "$ref": "#/$defs/ManifestV2_resource"
         }
       ]
+    },
+    "ManifestV2_metric": {
+      "type": "object",
+      "required": [
+        "logicalId"
+      ],
+      "description": "A number the project's scripts send with metrics.count (COUNT) or metrics.gauge (GAUGE). Charted per company and project; only declared names are kept.",
+      "properties": {
+        "logicalId": {
+          "$ref": "#/$defs/ManifestV2_logicalId"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$",
+          "description": "What scripts call it. Default: the logicalId."
+        },
+        "unit": {
+          "enum": [
+            "COUNT",
+            "SECONDS",
+            "MILLISECONDS",
+            "BYTES",
+            "PERCENT",
+            "NONE"
+          ]
+        },
+        "kind": {
+          "enum": [
+            "COUNT",
+            "GAUGE"
+          ],
+          "description": "COUNT is added up; GAUGE is set to a value (last in the minute wins)."
+        },
+        "dimensions": {
+          "type": "array",
+          "maxItems": 3,
+          "uniqueItems": true,
+          "description": "Names a script may split it by. Values are short codes; a run may use at most 25 values of each.",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z][A-Za-z0-9_]{0,31}$"
+          }
+        },
+        "description": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ManifestV2_notifyTarget": {
+      "type": "object",
+      "required": [
+        "logicalId"
+      ],
+      "description": "A named place the project's scripts send notices to (an outbound webhook, signed, retried with backoff). The company sets its https address in the tenant, through a script of one of adminTools; a deploy never sets or reads it.",
+      "properties": {
+        "logicalId": {
+          "$ref": "#/$defs/ManifestV2_logicalId"
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "What it is for, shown to whoever sets the address."
+        },
+        "senderTools": {
+          "type": "array",
+          "maxItems": 50,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/ManifestV2_logicalId"
+          },
+          "description": "Tools whose scripts may send to it (notify.send)."
+        },
+        "adminTools": {
+          "type": "array",
+          "maxItems": 50,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/ManifestV2_logicalId"
+          },
+          "description": "Tools whose scripts may set, clear and re-key its address (notify.setUrl). They may send too."
+        }
+      },
+      "additionalProperties": false
     },
     "ManifestV2_permissions": {
       "type": "object",
@@ -500,6 +953,14 @@
           "items": {
             "$ref": "#/$defs/ManifestV2_apiKeyScope"
           }
+        },
+        "roleOnlyTables": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/ManifestV2_logicalId"
+          },
+          "description": "Tables only someone with a role on them, or the table's admins, may use. Without it, anyone the table is shared with who has no role sees every row. A deploy turns this on, never off."
         }
       },
       "additionalProperties": false
@@ -629,6 +1090,49 @@
           "items": {
             "$ref": "#/$defs/ManifestV2_principal"
           }
+        },
+        "members": {
+          "type": "object",
+          "required": [
+            "table",
+            "emailColumn",
+            "where"
+          ],
+          "description": "Who holds the role, from a project table such as a team list: the people whose account email is in emailColumn of a row that meets all of where. The table must be in roleOnlyTables.",
+          "properties": {
+            "table": {
+              "$ref": "#/$defs/ManifestV2_logicalId"
+            },
+            "emailColumn": {
+              "type": "string"
+            },
+            "where": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 10,
+              "items": {
+                "type": "object",
+                "required": [
+                  "column"
+                ],
+                "properties": {
+                  "column": {
+                    "type": "string"
+                  },
+                  "equals": {
+                    "type": "string",
+                    "description": "The column's value as text."
+                  },
+                  "contains": {
+                    "type": "string",
+                    "description": "The column is text that holds a JSON list with this in it."
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "additionalProperties": false
         },
         "permissions": {
           "type": "array",
@@ -857,6 +1361,105 @@
       },
       "additionalProperties": false
     },
+    "ManifestV2_upgradeStep": {
+      "type": "object",
+      "required": [
+        "logicalId",
+        "tool"
+      ],
+      "description": "A change to a tenant's existing data that runs once per tenant. The tool gets {stepId, cursor} and answers {done, cursor, processed, total}, one page per call. A page must be safe to repeat.",
+      "properties": {
+        "logicalId": {
+          "$ref": "#/$defs/ManifestV2_logicalId"
+        },
+        "description": {
+          "type": "string"
+        },
+        "tool": {
+          "$ref": "#/$defs/ManifestV2_logicalId"
+        },
+        "background": {
+          "type": "boolean",
+          "description": "true: queues marked pauseForUpgrades don't wait for it."
+        },
+        "newTenants": {
+          "type": "boolean",
+          "description": "true: also runs where the project is deployed for the first time."
+        },
+        "required": {
+          "type": "boolean",
+          "description": "true: the project's queues take no new work until it is done. A failed one shows in the app's update status; a company admin's Update click tries it again."
+        }
+      },
+      "additionalProperties": false
+    },
+    "ManifestV2_uploadTable": {
+      "type": "object",
+      "required": [
+        "logicalId",
+        "table"
+      ],
+      "description": "A project table files are uploaded into.",
+      "properties": {
+        "logicalId": {
+          "$ref": "#/$defs/ManifestV2_logicalId"
+        },
+        "table": {
+          "$ref": "#/$defs/ManifestV2_logicalId"
+        },
+        "queue": {
+          "$ref": "#/$defs/ManifestV2_logicalId",
+          "description": "With tool: an upload's rows go here in the transaction that adds them."
+        },
+        "tool": {
+          "$ref": "#/$defs/ManifestV2_logicalId",
+          "description": "Gets event UPLOADED and rowIds."
+        },
+        "priority": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
+        },
+        "maxAttempts": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "timeoutSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 43200
+        },
+        "uploadKeysOnly": {
+          "type": "boolean",
+          "description": "A key for this table alone may upload files and nothing else."
+        },
+        "ownEvents": {
+          "type": "boolean",
+          "description": "Its events use the lane for busy tables. Needs bulk processing."
+        },
+        "uploadKeys": {
+          "type": "object",
+          "required": [
+            "managedBy",
+            "actsAs"
+          ],
+          "description": "Upload keys: the company's keys for sending files into this table alone, made, rotated and revoked from the project's apps. Needs uploadKeysOnly.",
+          "properties": {
+            "managedBy": {
+              "$ref": "#/$defs/ManifestV2_logicalId",
+              "description": "The project role whose people may make upload keys."
+            },
+            "actsAs": {
+              "$ref": "#/$defs/ManifestV2_logicalId",
+              "description": "The project role the keys act under: one write policy on this table, nothing else, and nobody assigned to it."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
     "ManifestV2_variable": {
       "type": "object",
       "properties": {
@@ -868,6 +1471,74 @@
         },
         "required": {
           "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ManifestV2_workQueue": {
+      "type": "object",
+      "required": [
+        "logicalId"
+      ],
+      "description": "A work queue. Tools and apps name it with {{ref:<logicalId>}}.",
+      "properties": {
+        "logicalId": {
+          "$ref": "#/$defs/ManifestV2_logicalId"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "description": {
+          "type": "string"
+        },
+        "runtime": {
+          "enum": [
+            "WORKER",
+            "LAMBDA"
+          ],
+          "description": "WORKER (default) for long work; LAMBDA for short work. Can't change later."
+        },
+        "maxConcurrency": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Items at once to start with; absent = no limit. Once changed in the tenant, the tenant's value stays."
+        },
+        "maxAttempts": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "timeoutSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Time limit for each try of an item."
+        },
+        "stages": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Stage names; an earlier stage's items run first."
+        },
+        "pauseForUpgrades": {
+          "type": "boolean",
+          "description": "Hold the queue while a deploy changes the project and until its upgrade steps are done."
+        },
+        "staleAfterUpgrade": {
+          "type": "boolean",
+          "description": "true: an item queued before a deploy that changed an agent or tool it names (or before a release marked breaksQueuedWork) completes without running, with result {skipped: STALE_AFTER_UPGRADE}; the project re-issues it."
+        },
+        "refuseWhileUpdateRequired": {
+          "type": "boolean",
+          "description": "Default true: while the project has a required update or upgrade step pending, new work is refused (HTTP 409, code APP_UPDATE_REQUIRED). Work queued by running items still goes on."
+        },
+        "workers": {
+          "enum": [
+            "STANDARD",
+            "INTAKE",
+            "MODEL_CALLS"
+          ],
+          "description": "Which workers take its items: INTAKE only takes new files in; MODEL_CALLS is for items that are one AI model call each. Both need bulk processing. Absent leaves it as it is in the tenant."
         }
       },
       "additionalProperties": false

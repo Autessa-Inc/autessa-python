@@ -33,6 +33,7 @@ Install: `pip install autessa-sdk` (every feature; `pip install autessa` is the 
 ## Conventions
 - Key: the AUTESSA_API_KEY environment variable (the CDK uses deploy keys). Which key for which package: README.md#keys.
 - Server: https://api.autessa.com, or AUTESSA_BASE_URL.
+- Extra headers for a proxy or gateway in front of the API: AUTESSA_EXTRA_HEADERS, a JSON object of names to values, or the client's `headers=` option.
 - Until your company has a firewall policy, the firewall checks nothing: the action is ALLOW and `warnings` says so. Give every check your own conversation id (8 bytes or more, not a placeholder) and follow `result.decide()`.
 
 ## Related

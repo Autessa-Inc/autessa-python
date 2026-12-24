@@ -4,6 +4,7 @@
 
 from . import pagination
 from ._client import DEFAULT_BASE_URL, AsyncAutessaClient, AutessaClient, path
+from ._extra_headers import EXTRA_HEADERS_ENV, extra_headers_from_env, merge_headers
 from ._feature import AsyncFeature, SyncFeature, build_body
 from ._version import __version__
 from .agent_tools import BUILTIN_TOOLS, AgentTools, AsyncAgentTools
@@ -31,6 +32,9 @@ __all__ = [
     "DEFAULT_BASE_URL",
     "AutessaClient",
     "AsyncAutessaClient",
+    "EXTRA_HEADERS_ENV",
+    "extra_headers_from_env",
+    "merge_headers",
     "SyncFeature",
     "build_body",
     "AsyncFeature",

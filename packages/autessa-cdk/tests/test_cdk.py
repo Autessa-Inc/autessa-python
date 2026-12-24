@@ -106,6 +106,61 @@ def test_logical_ids_are_checked():
         Grant(p, "G2", principal="someone", resource="Orders", level="VIEW")
 
 
+def test_foreign_keys_word_search_and_built_in_index_columns():
+    p = Project("fk")
+    requests = Table(p, "Requests", columns=[Column("title", "SHORT_TEXT")])
+    Table(
+        p,
+        "Documents",
+        columns=[
+            Column("request_ref", "INTEGER", references=requests),
+            Column("stage", "SHORT_TEXT"),
+            Column("words", "LONG_TEXT", masked=True, word_search=True),
+        ],
+        indexes=[{"columns": ["request_ref", "stage", "updated_at", "id"]}],
+    )
+    docs = p.to_fragment()["resources"]["tables"][1]
+    assert docs["columns"][0] == {"name": "request_ref", "type": "INTEGER", "references": "Requests"}
+    assert docs["columns"][2] == {"name": "words", "type": "LONG_TEXT", "masked": True, "wordSearch": True}
+    assert docs["indexes"] == [{"columns": ["request_ref", "stage", "updated_at", "id"]}]
+    q = Project("bad")
+    with pytest.raises(ConstructError, match="masked"):
+        Table(q, "A", columns=[Column("r", "INTEGER", masked=True, references="B")])
+    with pytest.raises(ConstructError, match="itself"):
+        Table(q, "B", columns=[Column("r", "INTEGER", references="B")])
+    with pytest.raises(ConstructError, match="masked"):
+        Table(q, "C", columns=[Column("w", "LONG_TEXT", word_search=True)])
+    with pytest.raises(ConstructError, match="only built-in"):
+        Table(q, "D", columns=[Column("a", "SHORT_TEXT")], indexes=[{"columns": ["updated_at", "id"]}])
+
+
+def test_foreign_keys_and_word_search_reach_the_manifest(tmp_path):
+    p = Project("fk")
+    requests = Table(p, "Requests", columns=[Column("title", "SHORT_TEXT")])
+    Table(p, "Documents", columns=[
+        Column("request_ref", "INTEGER", references=requests),
+        Column("words", "LONG_TEXT", masked=True, word_search=True),
+    ])
+    tables = build(tmp_path, skip_build=True, fragment=p.to_fragment()).manifest["resources"]["tables"]
+    columns = tables[1]["schema"]["columnDefinitions"]
+    assert columns[0] == {"columnName": "request_ref", "columnType": "INTEGER", "isForeignKey": True, "foreignKeyTableId": "Requests"}
+    assert columns[1] == {"columnName": "words", "columnType": "LONG_TEXT", "masked": True, "wordSearch": True}
+
+
+def test_integer_bits_upgrades_an_older_32_bit_column(tmp_path):
+    p = Project("widen")
+    Table(p, "Counts", columns=[Column("n", "INTEGER", integer_bits=64), Column("m", "INTEGER")])
+    columns = build(tmp_path, skip_build=True, fragment=p.to_fragment()).manifest["resources"]["tables"][0]["schema"]["columnDefinitions"]
+    assert columns[0] == {"columnName": "n", "columnType": "INTEGER", "integerBits": 64}
+    # Left out, it says nothing: new columns are 64-bit on the platform anyway.
+    assert columns[1] == {"columnName": "m", "columnType": "INTEGER"}
+    q = Project("bad")
+    with pytest.raises(ConstructError, match="for INTEGER columns"):
+        Table(q, "A", columns=[Column("s", "SHORT_TEXT", integer_bits=64)])
+    with pytest.raises(ConstructError, match="can only be 64"):
+        Table(q, "B", columns=[Column("n", "INTEGER", integer_bits=32)])
+
+
 def test_fragment_shapes():
     p = Project("demo")
     model = p.variable("model", default="small")
@@ -125,7 +180,7 @@ def test_fragment_shapes():
         "knowledgeBase": True,
         "vectorize": ["a"],
     }
-    assert frag["resources"]["agents"][0]["agent"] == {"agentInstructions": "Answer from the FAQ.", "model": "{{model}}"}
+    assert frag["resources"]["agents"][0]["agent"] == {"name": "Helper", "agentInstructions": "Answer from the FAQ.", "model": "{{model}}"}
     assert frag["resources"]["agents"][0]["autessaDbTableRef"] == "Faq"
     assert frag["permissions"]["grants"][1]["principal"] == {"kind": "MEMBER", "ref": "{{ownerEmail}}"}
     assert frag["variables"] == [{"name": "model", "default": "small"}, {"name": "ownerEmail", "required": True}]
@@ -1125,3 +1180,79 @@ def test_a_key_for_another_tenant_is_refused_and_the_reason_shown(project_dir, m
     assert run(["deploy", "--stage", "dev", "--dir", str(project_dir), "--yes"], out=io.StringIO(), err=err) == 1
     assert refusal in err.getvalue()
     assert not any(c.request.url.path == "/clients/deploy/apply" for c in respx.calls)
+
+
+REMOVE_PREVIEW = {
+    "project": "order-desk",
+    "stage": "dev",
+    "fingerprint": "fp_1",
+    "steps": [
+        {"kind": "Table", "logicalId": "Orders", "action": "REMOVE", "rows": 1200, "destructive": True},
+        {"kind": "Tool", "logicalId": "LookupOrder", "action": "REMOVE", "destructive": False},
+        {"kind": "Agent", "logicalId": "Shared", "action": "RELEASE", "note": "Adopted: stays in the tenant.", "destructive": False},
+    ],
+    "nothingToRemove": False,
+    "deletesData": True,
+    "needsOperatorApproval": False,
+    "warnings": [],
+}
+
+
+def _project_name(project_dir):
+    from autessa.cdk.build import load_project
+
+    return load_project(project_dir)[0]["metadata"]["name"]
+
+
+@respx.mock
+def test_cli_remove_previews_then_needs_the_project_name(project_dir, monkeypatch):
+    monkeypatch.setenv("AUTESSA_DEPLOY_KEY_DEV", "dk")
+    name = _project_name(project_dir)
+    preview = respx.post(f"{BASE}/clients/deploy/remove/preview").mock(
+        return_value=httpx.Response(200, json={**REMOVE_PREVIEW, "project": name}))
+    remove = respx.post(f"{BASE}/clients/deploy/remove").mock(
+        return_value=httpx.Response(200, json={"deploymentId": "dep_9", "status": "RUNNING"}))
+    respx.get(f"{BASE}/clients/deploy/deployments/dep_9").mock(
+        return_value=httpx.Response(200, json={"deploymentId": "dep_9", "status": "SUCCEEDED"}))
+    base = ["remove", "--stage", "dev", "--dir", str(project_dir)]
+
+    out, err = io.StringIO(), io.StringIO()
+    assert run([*base, "--preview"], out=out, err=err, client_factory=_factory) == 0
+    text = out.getvalue()
+    assert "Orders  (1,200 rows)  DELETES DATA" in text and "RELEASE" in text and "This DELETES DATA" in text
+    assert json.loads(preview.calls.last.request.content) == {"project": name, "stage": "dev"}
+    assert not remove.called
+
+    # Not a terminal and no --confirm: nothing removed.
+    assert run(base, out=io.StringIO(), err=err, client_factory=_factory) == 1
+    assert "--confirm" in err.getvalue() and not remove.called
+    err = io.StringIO()
+    assert run([*base, "--confirm", "other"], out=io.StringIO(), err=err, client_factory=_factory) == 1
+    assert "Nothing removed" in err.getvalue() and not remove.called
+
+    out = io.StringIO()
+    assert run([*base, "--confirm", name, "--revoke-deploy-keys"], out=out, err=io.StringIO(), client_factory=_factory) == 0
+    assert json.loads(preview.calls.last.request.content) == {"project": name, "stage": "dev", "revokeDeployKeys": True}
+    assert json.loads(remove.calls.last.request.content) == {
+        "project": name, "stage": "dev", "confirm": name, "fingerprint": "fp_1", "revokeDeployKeys": True}
+    assert "Removal dep_9 SUCCEEDED" in out.getvalue()
+
+
+@respx.mock
+def test_cli_remove_with_nothing_left_sends_no_removal(project_dir, monkeypatch):
+    monkeypatch.setenv("AUTESSA_DEPLOY_KEY_DEV", "dk")
+    respx.post(f"{BASE}/clients/deploy/remove/preview").mock(return_value=httpx.Response(200, json={
+        "project": "gone", "stage": "dev", "fingerprint": "fp_0", "steps": [], "nothingToRemove": True}))
+    remove = respx.post(f"{BASE}/clients/deploy/remove")
+    out = io.StringIO()
+    code = run(["remove", "--stage", "dev", "--dir", str(project_dir), "--project", "gone", "--confirm", "gone"],
+               out=out, err=io.StringIO(), client_factory=_factory)
+    assert code == 0 and "nothing left" in out.getvalue() and not remove.called
+
+
+def test_remove_needs_the_preview_and_the_name():
+    client = DeployClient("dk", base_url=BASE)
+    with pytest.raises(ValueError, match="fingerprint"):
+        client.remove("p", "dev", confirm="p", fingerprint="")
+    with pytest.raises(ValueError, match="exactly"):
+        client.remove("p", "dev", confirm="P", fingerprint="fp")

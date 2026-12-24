@@ -23,7 +23,7 @@ def test_short_form_fields():
     a = _agent(frag, "Support")
     # The platform's own field names: agentInstructions and its model names.
     # agent.tools is what the deploy wires the agent's tools from; toolRefs only orders the deploy.
-    assert a["agent"] == {"agentInstructions": "Help people.", "model": "SMALL_INSTRUCTION_FOLLOWING", "memory": True,
+    assert a["agent"] == {"name": "Support", "agentInstructions": "Help people.", "model": "SMALL_INSTRUCTION_FOLLOWING", "memory": True,
                           "agentType": "SIMPLE", "tools": [{"toolId": "Lookup"}]}
     assert a["toolRefs"] == ["Lookup"]
     assert a["firewallPolicyRef"] == "SupportFirewall"
@@ -35,12 +35,12 @@ def test_passthrough_key_wins():
     Agent(p, "A", instructions="short", model="small", memory={"turns": 10},
           agent={"model": "large", "maxIterations": 4, "memory": False})
     assert _agent(p.to_fragment(), "A")["agent"] == {
-        "agentInstructions": "short", "agentType": "SIMPLE", "model": "large", "memory": False, "maxIterations": 4}
+        "name": "A", "agentInstructions": "short", "agentType": "SIMPLE", "model": "large", "memory": False, "maxIterations": 4}
     Agent(p, "B", model="small", agent={"model": "catalog/some-model"})
-    assert _agent(p.to_fragment(), "B")["agent"] == {"agentType": "SIMPLE", "model": "catalog/some-model"}
+    assert _agent(p.to_fragment(), "B")["agent"] == {"name": "B", "agentType": "SIMPLE", "model": "catalog/some-model"}
     # The older passthrough names still win over the short form.
     Agent(p, "C", instructions="short", model="small", agent={"instructions": "long", "customModel": {"modelId": "acme/x"}})
-    assert _agent(p.to_fragment(), "C")["agent"] == {"agentType": "SIMPLE", "instructions": "long", "customModel": {"modelId": "acme/x"}}
+    assert _agent(p.to_fragment(), "C")["agent"] == {"name": "C", "agentType": "SIMPLE", "instructions": "long", "customModel": {"modelId": "acme/x"}}
 
 
 def test_model_forms():

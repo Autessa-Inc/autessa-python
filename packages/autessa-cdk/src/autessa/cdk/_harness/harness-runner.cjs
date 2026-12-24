@@ -11952,7 +11952,7 @@ var PRELUDE = String.raw`(function (bridge, configJson) {
       return function () { return call('helper', [name, m, Array.prototype.slice.call(arguments)]); };
     } });
   }
-  ['connector', 'bank', 'payments', 'db', 'queues', 'vault', 'computePlan', 'metrics', 'telehealth'].forEach(function (k) { define(k, helper(k)); });
+  ['connector', 'bank', 'payments', 'db', 'queues', 'vault', 'computePlan', 'metrics', 'telehealth', 'notify', 'files', 'buckets'].forEach(function (k) { define(k, helper(k)); });
 
   // autessa.<namespace>.<method>(body, opts): every call returns the {ok, data, errors} envelope.
   function sdk(path) {
@@ -13724,12 +13724,12 @@ var Backend = class {
     }
     for (const a of res.agents ?? []) {
       const toolRefs = a.toolRefs ?? (a.agent?.tools ?? []).map((t) => t?.toolId).filter((x) => typeof x === "string");
-      const agent = { logicalId: String(a.logicalId), id: fakeId("ag", String(a.logicalId)), name: String(a.name ?? a.logicalId), settings: a.agent ?? {}, toolRefs };
+      const agent = { logicalId: String(a.logicalId), id: fakeId("ag", String(a.logicalId)), name: String(a.agent?.name ?? a.name ?? a.logicalId), settings: a.agent ?? {}, toolRefs };
       this.agents.set(agent.logicalId, agent);
       this.agentsById.set(agent.id, agent);
       this.refIds.set(agent.logicalId, agent.id);
     }
-    for (const k of ["managers", "scheduledEvents", "webhooks", "mcpServers", "externalConnectors"]) {
+    for (const k of ["managers", "scheduledEvents", "webhooks", "mcpServers", "externalConnectors", "workQueues"]) {
       for (const r of res[k] ?? []) this.refIds.set(String(r.logicalId), fakeId("rs", String(r.logicalId)));
     }
     this.apps = input.manifest.apps ?? [];
@@ -14460,6 +14460,7 @@ var Backend = class {
     const path = `${name}.${method}`;
     if (path === "db.upsertByExternalId") return this.upsert(f, args2[0], args2[1], args2[2]);
     this.record(f, "helper", { path, args: clone(args2) });
+    if (name === "metrics" && (method === "count" || method === "gauge")) return this.metric(f, method, args2);
     if (name === "metrics") return null;
     const s = this.findStub("helper", { path, args: args2 });
     if (s) return this.replyOf(s, { path, args: args2 });
@@ -14476,6 +14477,26 @@ var Backend = class {
       return JSON.stringify({ error: true, errorCode: "NOT_STUBBED", errorMessage: `No stub for ${path}. Add one with stubs.helpers.` });
     }
     throw new ScriptThrow(`${path} isn't available in local testing. Stub it with stubs.helpers, or test it in a tenant.`);
+  }
+  /**
+   * `metrics.count` and `metrics.gauge`, as on the platform: true for a metric the project declares, of the right kind;
+   * otherwise false, never thrown, with the reason noted once per name in the run's log.
+   */
+  metric(f, method, args2) {
+    const name = String(args2[0] ?? "");
+    const declared = (this.input.manifest.resources?.metrics ?? []).find((m) => String(m.name ?? m.logicalId) === name);
+    const gauge = method === "gauge";
+    const given = gauge ? args2[args2.length === 2 ? 1 : 2] : args2[2];
+    const value = given === void 0 || given === null ? gauge ? NaN : 1 : Number(given);
+    const kind = String(declared?.kind ?? "COUNT");
+    let why = null;
+    if (!Number.isFinite(value) || value < 0 || value > 1e12) why = "the number must be from 0 to 1000000000000.";
+    else if (!declared) why = `"${name}" isn't one of this project's metrics. Declare it in the project's metrics and deploy.`;
+    else if (kind === "GAUGE" !== gauge) why = `"${name}" is a ${kind} metric: use metrics.${kind === "GAUGE" ? "gauge" : "count"}.`;
+    if (why === null) return true;
+    const note = `metrics: "${name}" was not kept: ${why}`;
+    if (!f.logs.includes(note)) f.logs.push(note);
+    return false;
   }
   tableById(id) {
     const key = String(id);
@@ -15203,6 +15224,8 @@ var SECRET = /\{\{\s*secret:([A-Za-z][A-Za-z0-9_.-]{0,99})\s*\}\}/g;
 var VARIABLE = /\{\{\s*([A-Za-z_][A-Za-z0-9_.-]*)\s*\}\}/g;
 var SECRET_CALL = /\bsecrets\.(?:ref|verifyHmacSha256|verifyHmac|hmac|signJwtHs256)\(\s*(['"])([^'"]+)\1/g;
 var LITERAL_TOOL = /\btools\.invokeById\(\s*(['"])(?!\{\{)([^'"]+)\1/g;
+var METRIC_CALL = /\bmetrics\.(?:count|gauge)\(\s*(['"])([A-Za-z][A-Za-z0-9_]*)\1/g;
+var BUILT_IN_COLUMNS = ["id", "created_at", "updated_at"];
 var LEVELS = ["VIEW", "READ", "USE", "WRITE", "EDIT", "PUBLISH", "ADMIN"];
 var TEXT_TYPES = ["SHORT_TEXT", "LONG_TEXT", "ULTRA_LONG_TEXT"];
 var REFERENCE_FIELDS = {
@@ -15280,7 +15303,7 @@ function checkManifest(input) {
     if (Array.isArray(t.seedData) && t.seedData.length) error("SEED_DATA", `Table "${id}": seedData isn't loaded by a deploy, so these rows would never appear. Remove it, and load the rows with a tool.`);
     for (const index of schema.indexes ?? []) {
       const list = index.columns ?? [];
-      const missing = list.find((name) => !columns.some((c) => nameOf(c) === name));
+      const missing = list.find((name) => !BUILT_IN_COLUMNS.includes(name) && !columns.some((c) => nameOf(c) === name));
       if (!list.length) error("BAD_INDEX", `Table "${id}": an index must name at least one column.`);
       else if (new Set(list).size !== list.length) error("BAD_INDEX", `Table "${id}": the index on "${list.join(", ")}" names a column twice.`);
       else if (missing !== void 0) error("BAD_INDEX", `Table "${id}": the index names "${missing}", which is not one of its columns.`);
@@ -15315,6 +15338,7 @@ function checkManifest(input) {
     }
   };
   const usedSecrets = /* @__PURE__ */ new Set();
+  const metricNames = new Set((res.metrics ?? []).map((x) => String(x.name ?? x.logicalId)));
   for (const t of res.tools ?? []) {
     const id = String(t.logicalId);
     const where = `Tool "${id}"`;
@@ -15357,6 +15381,9 @@ function checkManifest(input) {
       usedSecrets.add(s[2]);
       if (!s[2].includes("{{") && !secretNames.has(s[2]) && !sealedByDeploy.has(s[2])) error("MISSING_SECRET", `${where} uses secret "${s[2]}", which no SecretRef in the project names.`);
     }
+    for (const name of new Set(matchAll(METRIC_CALL, code).map((x) => x[2]))) {
+      if (!metricNames.has(name)) warn("UNDECLARED_METRIC", `${where} sends metric "${name}", which the project doesn't declare, so it isn't kept. Add a Metric named "${name}".`);
+    }
     for (const l of matchAll(LITERAL_TOOL, code)) warn("HARD_CODED_ID", `${where} hard-codes tool id "${l[2]}". Ids differ per tenant; use {{ref:<tool>}}.`);
     if (!/\bresponse\.setResponse\s*\(/.test(source) && !/\bmain\s*\(/.test(code.replace(/function\s+main\s*\(/g, ""))) warn("NO_RESPONSE", `${where} never calls response.setResponse, so it returns nothing.`);
   }
@@ -15397,6 +15424,75 @@ function checkManifest(input) {
       else if (kind === "tables" && !(s.operations ?? []).length) error("BAD_APP_KEY", `${where}: table "${String(s.ref)}" needs its operations, like ["READ"].`);
     }
   }
+  for (const u of res.upgradeSteps ?? []) {
+    if (kindOf.get(String(u.tool)) !== "tools") error("BAD_REFERENCE", `Upgrade step "${String(u.logicalId)}": "${String(u.tool)}" is not a project tool.`);
+  }
+  const names = (where, kind, called, ids) => {
+    for (const id of ids) if (id !== void 0 && kindOf.get(String(id)) !== kind) error("BAD_REFERENCE", `${where}: "${String(id)}" is not a project ${called}.`);
+  };
+  const hasColumns = (where, table, used) => {
+    const known = new Set((columnsOf.get(table) ?? []).map((c) => String(c.columnName ?? c.name)));
+    for (const name of used) if (known.size && !known.has(name)) error("BAD_COLUMN", `${where}: column "${name}" is not on table "${table}".`);
+  };
+  const onePerTable = (entries, what) => {
+    const seen = /* @__PURE__ */ new Set();
+    for (const e of entries) {
+      if (seen.has(String(e.table))) error("TWICE", `The table "${String(e.table)}" has two ${what}.`);
+      seen.add(String(e.table));
+    }
+  };
+  for (const c of res.liveCounts ?? []) {
+    const where = `Live count "${String(c.logicalId)}"`;
+    names(where, "tables", "table", [c.table]);
+    hasColumns(where, String(c.table), (c.columns ?? []).map((x) => String(x.column ?? x)));
+  }
+  for (const c of res.changeLogs ?? []) {
+    const where = `Change log "${String(c.logicalId)}"`;
+    names(where, "tables", "table", [c.table]);
+    hasColumns(where, String(c.table), c.columns ?? []);
+  }
+  onePerTable(res.changeLogs ?? [], "change logs");
+  for (const b of res.bucketFeeds ?? []) {
+    const where = `Bucket feed "${String(b.logicalId)}"`;
+    names(where, "workQueues", "work queue", [b.queue]);
+    names(where, "tools", "tool", [b.tool, ...b.fileTools ?? [], ...b.connectionTools ?? []]);
+  }
+  for (const c of res.checks ?? []) {
+    const where = `Check "${String(c.logicalId)}"`;
+    names(where, "workQueues", "work queue", [c.queue]);
+    names(where, "tools", "tool", [c.tool]);
+  }
+  for (const u of res.uploadTables ?? []) {
+    const where = `Upload table "${String(u.logicalId)}"`;
+    names(where, "tables", "table", [u.table]);
+    names(where, "workQueues", "work queue", [u.queue]);
+    names(where, "tools", "tool", [u.tool]);
+  }
+  onePerTable(res.uploadTables ?? [], "upload tables");
+  for (const u of res.uploadTables ?? []) {
+    if (!u.uploadKeys) continue;
+    const where = `Upload table "${String(u.logicalId)}": uploadKeys`;
+    for (const field of ["managedBy", "actsAs"]) {
+      if (kindOf.get(String(u.uploadKeys[field])) !== "roles") error("BAD_REFERENCE", `${where} ${field} names "${String(u.uploadKeys[field])}", which isn't a project role.`);
+    }
+  }
+  for (const n of res.notifyTargets ?? []) names(`Notify target "${String(n.logicalId)}"`, "tools", "tool", [...n.senderTools ?? [], ...n.adminTools ?? []]);
+  for (const c of res.content ?? []) {
+    const where = `Content "${String(c.logicalId)}"`;
+    const table = String(c.table);
+    if (kindOf.get(table) !== "tables") {
+      error("BAD_REFERENCE", `${where}: "${table}" is not a project table.`);
+      continue;
+    }
+    const types = new Map((columnsOf.get(table) ?? []).map((col) => [String(col.columnName ?? col.name), String(col.columnType ?? col.type)]));
+    if (types.get(String(c.key)) !== "SHORT_TEXT") error("BAD_CONTENT", `${where}: key "${String(c.key)}" must be a SHORT_TEXT column of "${table}".`);
+    const used = /* @__PURE__ */ new Set([...Object.keys(c.columns ?? {}), ...(c.rows ?? []).flatMap((row) => Object.keys(row))]);
+    for (const name of used) if (!types.has(name)) error("BAD_COLUMN", `${where}: column "${name}" is not on table "${table}".`);
+    const keys = (c.rows ?? []).map((row) => String(row[c.key] ?? "").trim());
+    if (keys.includes("")) error("BAD_CONTENT", `${where}: every row needs "${String(c.key)}".`);
+    const twice = keys.find((k, i) => k && keys.indexOf(k) !== i);
+    if (twice !== void 0) error("BAD_CONTENT", `${where} has two rows with ${String(c.key)} "${twice}".`);
+  }
   for (const name of secretNames) {
     if (input.localSecrets === null) warn("NO_LOCAL_SECRET", `SecretRef "${name}": there is no .env.test, so nothing checks its value here. The deploy needs it in the tenant.`);
     else if (!input.localSecrets.includes(name)) error("MISSING_SECRET", `SecretRef "${name}" has no value in .env.test.`);
@@ -15418,8 +15514,8 @@ function checkManifest(input) {
       error("UNDECLARED_TABLE", `${where}: "${table}" is not a project table.`);
       return;
     }
-    const names = new Set((columnsOf.get(table) ?? []).map((c) => String(c.columnName ?? c.name)));
-    for (const r of rules ?? []) if (!names.has(String(r.columnName))) error("BAD_COLUMN", `${where}: column "${String(r.columnName)}" is not on table "${table}".`);
+    const names2 = new Set((columnsOf.get(table) ?? []).map((c) => String(c.columnName ?? c.name)));
+    for (const r of rules ?? []) if (!names2.has(String(r.columnName))) error("BAD_COLUMN", `${where}: column "${String(r.columnName)}" is not on table "${table}".`);
   };
   const predicateOk = (where, v) => {
     try {
@@ -15429,7 +15525,15 @@ function checkManifest(input) {
     }
   };
   const roles = new Set((p.roles ?? []).map((r) => String(r.logicalId)));
+  for (const t of p.roleOnlyTables ?? []) names("roleOnlyTables", "tables", "table", [t]);
   for (const r of p.roles ?? []) {
+    if (r.members) {
+      const where = `Role "${String(r.logicalId)}": members`;
+      names(where, "tables", "table", [r.members.table]);
+      hasColumns(where, String(r.members.table), [r.members.emailColumn, ...(r.members.where ?? []).map((c) => c.column)].map(String));
+      if (!(r.members.where ?? []).length) error("BAD_ROLE", `${where} need a where, such as the column that names the role.`);
+      if (!(p.roleOnlyTables ?? []).includes(r.members.table)) error("BAD_ROLE", `${where} come from "${String(r.members.table)}", so make it roleOnly. Otherwise anyone who can write to it could give themselves the role.`);
+    }
     for (const tp of r.tablePolicies ?? []) {
       tableOk(`Role "${String(r.logicalId)}"`, String(tp.table), tp.columnRules);
       predicateOk(`Role "${String(r.logicalId)}"`, tp.rowPredicate);
@@ -15443,7 +15547,7 @@ function checkManifest(input) {
   for (const g of p.grants ?? []) {
     const kind = kindOf.get(String(g.resource));
     if (!kind || kind === "roles") error("BAD_REFERENCE", `A grant names "${String(g.resource)}", which is not a project resource.`);
-    else if (["types", "secretRefs", "phoneNumbers", "appKeys"].includes(kind)) error("BAD_GRANT", `A grant names "${String(g.resource)}" (${kind}); share types, secrets, phone numbers and keys in Autessa, not through project grants.`);
+    else if (["types", "secretRefs", "phoneNumbers", "appKeys", "workQueues", "content", "upgradeSteps", "liveCounts", "changeLogs", "bucketFeeds", "checks", "uploadTables", "notifyTargets", "metrics", "alarms"].includes(kind)) error("BAD_GRANT", `A grant names "${String(g.resource)}" (${kind}); share types, secrets, phone numbers, keys and queues in Autessa, not through project grants.`);
     if (!LEVELS.includes(String(g.level).toUpperCase())) error("BAD_GRANT", `Unknown level "${String(g.level)}": use VIEW, USE, EDIT or ADMIN.`);
   }
   for (const k of p.apiKeyScopes ?? []) {
@@ -15886,7 +15990,71 @@ function sleep(ms, signal) {
     signal?.addEventListener("abort", onAbort, { once: true });
   });
 }
-var VERSION = "0.2.2";
+var EXTRA_HEADERS_ENV = "AUTESSA_EXTRA_HEADERS";
+var EXAMPLE = '{"X-Example": "value"}';
+var NAME = /^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/;
+var VALUE = /^[\x21-\x7e](?:[\x20-\x7e\t]*[\x21-\x7e])?$/;
+var RESERVED2 = /* @__PURE__ */ new Set([
+  "authorization",
+  "connection",
+  "content-length",
+  "content-type",
+  "expect",
+  "host",
+  "idempotency-key",
+  "keep-alive",
+  "proxy-authorization",
+  "proxy-connection",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+  "x-autessa-api-key"
+]);
+function invalid(message) {
+  return new AutessaError({ status: 0, code: "invalid_headers", message });
+}
+function check(headers, source) {
+  if (typeof headers !== "object" || headers === null || Array.isArray(headers)) {
+    throw invalid(`${source} must be an object of header names to values, like ${EXAMPLE}.`);
+  }
+  const out = {};
+  const seen = /* @__PURE__ */ new Set();
+  for (const [name, value] of Object.entries(headers)) {
+    const lower = name.toLowerCase();
+    if (!NAME.test(name)) throw invalid(`${source} has a name that is not a valid header name.`);
+    if (RESERVED2.has(lower) || lower.startsWith("sec-")) throw invalid(`${source} can't set ${name}.`);
+    if (seen.has(lower)) throw invalid(`${source} sets ${name} twice.`);
+    if (typeof value !== "string" || !VALUE.test(value)) {
+      throw invalid(`${source}: the value of ${name} must be plain ASCII text on one line, with no space at either end.`);
+    }
+    seen.add(lower);
+    out[name] = value;
+  }
+  return out;
+}
+function extraHeadersFromEnv(environment) {
+  const text = (environment ? environment[EXTRA_HEADERS_ENV] : env(EXTRA_HEADERS_ENV))?.trim();
+  if (!text) return {};
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw invalid(`${EXTRA_HEADERS_ENV} must be a JSON object of header names to values, like ${EXAMPLE}.`);
+  }
+  return check(parsed, EXTRA_HEADERS_ENV);
+}
+function resolveExtraHeaders(option) {
+  return mergeHeaders(extraHeadersFromEnv(), check(option ?? {}, "The headers option"));
+}
+function mergeHeaders(...sets) {
+  const merged = /* @__PURE__ */ new Map();
+  for (const set of sets) {
+    for (const [name, value] of Object.entries(set)) merged.set(name.toLowerCase(), [name, value]);
+  }
+  return Object.fromEntries(merged.values());
+}
+var VERSION = "0.3.0";
 var ITEM_KEYS = ["items", "jobs", "rows", "results", "matches", "files", "events", "tools", "numbers"];
 function itemsOf(body, key) {
   if (key) return Array.isArray(body[key]) ? body[key] : [];
@@ -16029,7 +16197,7 @@ var AutessaClient = class _AutessaClient {
     this.baseDelayMs = options.retry?.baseDelayMs ?? 500;
     this.maxDelayMs = options.retry?.maxDelayMs ?? 8e3;
     this.feature = options.feature;
-    this.extraHeaders = { ...options.headers ?? {} };
+    this.extraHeaders = resolveExtraHeaders(options.headers);
     this.fetchImpl = options.fetch;
     this.sleepImpl = options.sleep ? (ms) => options.sleep(ms) : sleep;
   }
@@ -16078,13 +16246,12 @@ var AutessaClient = class _AutessaClient {
     const resourceId = opts.resourceId ?? resourceIdFor(opts.path, opts.body);
     if (resourceId !== void 0 && query["resourceId"] === void 0) query["resourceId"] = resourceId;
     const url = this.buildUrl(opts.path, query);
-    const headers = {
-      Accept: "application/json",
-      "User-Agent": this.userAgent,
-      ...this.extraHeaders,
-      ...opts.headers ?? {},
-      Authorization: this.apiKey
-    };
+    const headers = mergeHeaders(
+      { Accept: "application/json", "User-Agent": this.userAgent },
+      this.extraHeaders,
+      opts.headers ?? {},
+      { Authorization: this.apiKey }
+    );
     let body;
     if (opts.rawBody !== void 0) {
       body = opts.rawBody;
@@ -16587,13 +16754,15 @@ var Harness = class {
 function modelCredentials(opts = {}) {
   const env2 = opts.env ?? process.env;
   const baseUrl = (opts.baseUrl ?? env2["AUTESSA_BASE_URL"] ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
-  if (env2["AUTESSA_API_KEY"]) return { apiKey: env2["AUTESSA_API_KEY"], baseUrl, source: "AUTESSA_API_KEY" };
+  const headers = extraHeadersFromEnv(env2);
+  const found = (apiKey, source) => ({ apiKey, baseUrl, source, ...Object.keys(headers).length ? { headers } : {} });
+  if (env2["AUTESSA_API_KEY"]) return found(env2["AUTESSA_API_KEY"], "AUTESSA_API_KEY");
   let stageVar;
   if (opts.stage && opts.projectDir) {
     stageVar = resolveTargets(loadStages(opts.projectDir), { stage: opts.stage })[0]?.deployKeyEnv;
   }
-  if (stageVar && env2[stageVar]) return { apiKey: env2[stageVar], baseUrl, source: stageVar };
-  if (env2["AUTESSA_DEPLOY_KEY"]) return { apiKey: env2["AUTESSA_DEPLOY_KEY"], baseUrl, source: "AUTESSA_DEPLOY_KEY" };
+  if (stageVar && env2[stageVar]) return found(env2[stageVar], stageVar);
+  if (env2["AUTESSA_DEPLOY_KEY"]) return found(env2["AUTESSA_DEPLOY_KEY"], "AUTESSA_DEPLOY_KEY");
   return null;
 }
 function answerOf(e) {
@@ -16603,10 +16772,10 @@ function answerOf(e) {
 var SYNC_SCRIPT = `
 const chunks = [];
 process.stdin.on('data', (c) => chunks.push(c)).on('end', async () => {
-  const { url, key, body, agent } = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  const { url, key, body, headers } = JSON.parse(Buffer.concat(chunks).toString('utf8'));
   const out = (o) => process.stdout.write(JSON.stringify(o));
   try {
-    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: key, 'Idempotency-Key': require('crypto').randomUUID(), 'User-Agent': agent }, body: JSON.stringify(body) });
+    const r = await fetch(url, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json', Authorization: key, 'Idempotency-Key': require('crypto').randomUUID() }, body: JSON.stringify(body) });
     const text = await r.text();
     let parsed = text;
     try { parsed = text ? JSON.parse(text) : {}; } catch {}
@@ -16618,10 +16787,11 @@ process.stdin.on('data', (c) => chunks.push(c)).on('end', async () => {
 `;
 function syncModelTurn(creds, timeoutMs = 12e4) {
   const userAgent = new AutessaClient({ apiKey: creds.apiKey, feature: "local-agent" }).userAgent;
+  const headers = mergeHeaders({ "User-Agent": userAgent }, creds.headers ?? {});
   return (request) => {
     try {
       const out = (0, import_node_child_process2.execFileSync)(process.execPath, ["-e", SYNC_SCRIPT], {
-        input: JSON.stringify({ url: `${creds.baseUrl}${MODEL_TURN_PATH}`, key: creds.apiKey, body: request, agent: userAgent }),
+        input: JSON.stringify({ url: `${creds.baseUrl}${MODEL_TURN_PATH}`, key: creds.apiKey, body: request, headers }),
         timeout: timeoutMs,
         maxBuffer: 32 * 1024 * 1024,
         windowsHide: true

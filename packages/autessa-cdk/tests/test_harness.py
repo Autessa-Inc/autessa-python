@@ -120,7 +120,9 @@ def test_vendored_runner_matches_its_provenance():
     provenance = json.loads((folder / "PROVENANCE.json").read_text(encoding="utf-8"))
     assert provenance["source"] == "https://github.com/Autessa-Inc/autessa-js" and len(provenance["commit"]) == 40
     for name, entry in provenance["files"].items():
-        assert hashlib.sha256((folder / name).read_bytes()).hexdigest() == entry["sha256"], (
+        # Hashed with LF line ends, as autessa-js's vendor script records it: a Windows checkout (CRLF) matches too.
+        lf = (folder / name).read_bytes().replace(b"\r\n", b"\n")
+        assert hashlib.sha256(lf).hexdigest() == entry["sha256"], (
             f"{name} changed since it was vendored: re-run node scripts/vendor-harness.mjs in autessa-js")
     assert "## yaml" in (folder / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
 

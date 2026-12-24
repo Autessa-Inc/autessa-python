@@ -28,16 +28,23 @@ Example ``autessa.config.py``::
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, ClassVar, Literal
+
+from .wire import column_value
 
 __all__ = [
     "Project",
     "Construct",
     "Column",
     "Table",
+    "AnalyticsColumn",
+    "AnalyticsField",
+    "AnalyticsTable",
+    "AnalyticsType",
     "Type",
     "Tool",
     "AuthGate",
@@ -52,9 +59,22 @@ __all__ = [
     "ScheduledEvent",
     "Webhook",
     "McpServer",
+    "ExternalConnector",
     "App",
     "PhoneNumber",
     "AppKey",
+    "WorkQueue",
+    "UpgradeStep",
+    "LiveCount",
+    "ChangeLog",
+    "BucketFeed",
+    "Check",
+    "UploadTable",
+    "UploadKeys",
+    "NotifyTarget",
+    "Metric",
+    "Alarm",
+    "Content",
     "FirewallPolicy",
     "SecretRef",
     "Role",
@@ -62,8 +82,10 @@ __all__ = [
     "RowLevelSecurity",
     "ApiKeyScope",
     "Variable",
+    "company_role",
     "group",
     "member",
+    "company",
     "ConstructError",
     "LEVELS",
 ]
@@ -87,6 +109,35 @@ ColumnType = Literal[
     "DATETIME",
 ]
 Level = Literal["VIEW", "USE", "EDIT", "ADMIN"]
+AnalyticsTypeName = Literal[
+    "STRING",
+    "LONG",
+    "INT",
+    "DOUBLE",
+    "DECIMAL",
+    "BOOLEAN",
+    "DATE",
+    "TIMESTAMP",
+    "TIMESTAMPTZ",
+    "STRING_LIST",
+    "JSON",
+    "STRUCT",
+    "ARRAY",
+    "MAP",
+    "IP",
+]
+_SQL_NAME = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
+_ANALYTICS_COLUMN_TYPES = {
+    "IP": "SHORT_TEXT",
+    "LONG": "INTEGER",
+    "INT": "INTEGER",
+    "DOUBLE": "FLOAT",
+    "DECIMAL": "FLOAT",
+    "BOOLEAN": "BOOLEAN",
+    "DATE": "DATETIME",
+    "TIMESTAMP": "DATETIME",
+    "TIMESTAMPTZ": "DATETIME",
+}
 
 
 class ConstructError(ValueError):
@@ -208,7 +259,25 @@ class Project:
                 frag["firewallPolicies"].append(c.to_manifest())
                 continue
             target.setdefault(c.collection, []).append(c.to_manifest())
+            if isinstance(c, Table) and c.role_only:
+                frag["permissions"].setdefault("roleOnlyTables", []).append(c.logical_id)
+        dependencies = self.resource_dependencies()
+        if dependencies:
+            frag["resourceDependencies"] = dependencies
         return frag
+
+    def resource_dependencies(self) -> dict[str, list[str]]:
+        """What each resource needs deployed first, from what it refers to (``resourceDependencies``).
+
+        Only the kinds the deploy orders that way get an entry; the others it applies in its own order. ``build``
+        refuses a reference to something that isn't in the project.
+        """
+        out: dict[str, list[str]] = {}
+        for c in self.constructs:
+            needs = list(dict.fromkeys(r for r in c.dependencies() if r and "{{" not in r))
+            if needs and isinstance(c, _ORDERED_KINDS):
+                out[c.logical_id] = needs
+        return out
 
 
 class Construct:
@@ -240,6 +309,10 @@ class Construct:
         """
         return "{{ref:" + self.logical_id + "}}"
 
+    def dependencies(self) -> list[str]:
+        """The logical ids this resource refers to, which a deploy creates first (``resourceDependencies``)."""
+        return []
+
     def _body(self) -> dict[str, Any]:
         raise NotImplementedError
 
@@ -249,7 +322,21 @@ class Construct:
 
 @dataclass
 class Column:
-    """A table column."""
+    """A table column.
+
+    ``references`` makes it a foreign key: it holds the id of a row of another table of this project (a
+    :class:`Table` or its logical id; ``INTEGER`` is usual). It can't be masked; the deploy creates the
+    other table first. ``word_search`` (masked ``SHORT_TEXT``/``LONG_TEXT`` only, not indexed): the value is a list of
+    words and a ``CONTAINS`` filter finds rows holding a word. It can only be set when the column is created.
+    ``integer_bits`` (``INTEGER`` only, and only ``64``): every ``INTEGER`` column a deploy creates is already 64-bit, so
+    leave it out; set it to upgrade a column an older install still has as 32-bit (its index is rebuilt in the
+    background, no row is rewritten). A 64-bit column never goes back to 32-bit.
+
+    ``masked`` seals the values (people and keys without unmask permission see a redacted token); ``sensitive``
+    only marks personal or regulated data. ``default`` is a plain value of the column's type (a number for
+    ``INTEGER``, a list for ``MULTI_SELECT``...), or the platform's typed value as a mapping, kept as it is.
+    ``comment`` is a note kept with the column, shown in the table editor and to AI assistants.
+    """
 
     name: str
     type: ColumnType
@@ -259,6 +346,35 @@ class Column:
     masked: bool | None = None
     sensitive: bool | None = None
     options: list[str] | None = None
+    references: Any = None
+    word_search: bool | None = None
+    integer_bits: int | None = None
+    comment: str | None = None
+
+    def check(self, table: str) -> None:
+        where = f'Table {table}, column "{self.name}"'
+        if self.default is not None:
+            try:
+                column_value(str(self.type), self.default)
+            except ValueError as exc:
+                raise ConstructError(f"{where}: {exc}.") from None
+        if self.references is not None:
+            if self.masked:
+                raise ConstructError(f"{where}: a foreign key can't be masked.")
+            if _ref(self.references) == table:
+                raise ConstructError(f"{where}: a table can't refer to itself.")
+        if self.word_search:
+            if not self.masked:
+                raise ConstructError(f"{where}: word_search needs a masked column.")
+            if self.type not in ("SHORT_TEXT", "LONG_TEXT"):
+                raise ConstructError(f"{where}: word_search needs SHORT_TEXT or LONG_TEXT.")
+            if self.indexed:
+                raise ConstructError(f"{where}: a word_search column can't also be indexed.")
+        if self.integer_bits is not None:
+            if self.integer_bits != 64:
+                raise ConstructError(f"{where}: integer_bits can only be 64.")
+            if self.type != "INTEGER":
+                raise ConstructError(f"{where}: integer_bits is for INTEGER columns.")
 
     def to_manifest(self) -> dict[str, Any]:
         return _drop_none(
@@ -271,8 +387,15 @@ class Column:
                 "masked": self.masked,
                 "sensitive": self.sensitive,
                 "options": self.options,
+                "references": _ref(self.references),
+                "wordSearch": self.word_search,
+                "integerBits": self.integer_bits,
+                "comment": self.comment,
             }
         )
+
+
+_BUILT_IN_COLUMNS = {"id", "created_at", "updated_at"}
 
 
 class Table(Construct):
@@ -280,10 +403,14 @@ class Table(Construct):
 
     Args:
         columns: The columns. Mark sensitive ones ``masked=True`` and/or ``sensitive=True``.
-        knowledge_base: Make the table searchable as a knowledge base.
-        vectorize: Columns to index for meaning-based search.
+        knowledge_base: Make the table a knowledge base agents can search.
+        vectorize: Columns to embed for meaning-based search.
+        tags: Tags shown with the table in Autessa.
+        append_only: Rows can be added but never changed or deleted.
         row_level_security: Rules for which rows each role can read or change
             (see :class:`RowLevelSecurity`; you can also create those directly).
+        role_only: Only someone with a role on it, or its admins, may use this table. Without it, anyone the table
+            is shared with who has no role sees every row. A deploy turns this on, never off.
     """
 
     kind = "Table"
@@ -301,8 +428,19 @@ class Table(Construct):
         vectorize: Sequence[str] | None = None,
         seed_data: Sequence[Mapping[str, Any]] | None = None,
         row_level_security: Sequence[Mapping[str, Any]] | None = None,
+        role_only: bool = False,
+        tags: Sequence[str] | None = None,
+        append_only: bool | None = None,
     ) -> None:
+        seen: set[str] = set()
+        for c in columns:
+            if c.name in seen:
+                raise ConstructError(f'Table {logical_id} has two columns named "{c.name}".')
+            seen.add(c.name)
         super().__init__(project, logical_id)
+        self.role_only = role_only
+        self.tags = list(tags or [])
+        self.append_only = append_only
         self.name = name or logical_id
         self.columns = list(columns)
         self.indexes = [dict(i) for i in indexes or []]
@@ -313,8 +451,27 @@ class Table(Construct):
         missing = [v for v in self.vectorize if v not in names]
         if missing:
             raise ConstructError(f"Table {logical_id}: vectorize names unknown columns {missing}.")
+        for c in self.columns:
+            c.check(logical_id)
+        for ix in self.indexes:
+            cols = list(ix.get("columns") or [])
+            unknown = [n for n in cols if n not in names and n not in _BUILT_IN_COLUMNS]
+            if unknown:
+                raise ConstructError(f"Table {logical_id}: index names unknown columns {unknown}.")
+            if cols and all(n in _BUILT_IN_COLUMNS and n not in names for n in cols):
+                raise ConstructError(f"Table {logical_id}: an index of only built-in columns {cols} is already there.")
         for i, rule in enumerate(row_level_security or []):
             RowLevelSecurity(project, f"{logical_id}-rls-{i + 1}", table=self, **dict(rule))
+
+    def dependencies(self) -> list[str]:
+        """The roles of its row-level security, then the tables its foreign keys name."""
+        roles = [
+            r
+            for rls in self.project.constructs
+            if isinstance(rls, RowLevelSecurity) and _ref(rls.table) == self.logical_id
+            for r in _refs(rls.roles) or []
+        ]
+        return roles + [str(_ref(c.references)) for c in self.columns if c.references is not None]
 
     def _body(self) -> dict[str, Any]:
         return {
@@ -323,7 +480,178 @@ class Table(Construct):
             "indexes": self.indexes,
             "knowledgeBase": self.knowledge_base,
             "vectorize": self.vectorize,
+            "tags": self.tags,
+            "appendOnly": self.append_only,
             "seedData": self.seed_data,
+        }
+
+
+@dataclass
+class AnalyticsType:
+    """A type and what it needs: ``precision`` and ``scale`` for DECIMAL, ``fields`` for STRUCT,
+    ``element_type`` for ARRAY, ``value_type`` for MAP (keys are always text)."""
+
+    type: AnalyticsTypeName
+    precision: int | None = None
+    scale: int | None = None
+    fields: Sequence[AnalyticsField] | None = None
+    element_type: AnalyticsType | AnalyticsTypeName | None = None
+    value_type: AnalyticsType | AnalyticsTypeName | None = None
+    #: TIMESTAMP and TIMESTAMPTZ: how a load reads a number. Without it, numbers are refused.
+    source_format: Literal["EPOCH_SECONDS", "EPOCH_MILLIS", "EPOCH_MICROS"] | None = None
+
+    def to_manifest(self) -> dict[str, Any]:
+        return _drop_none(
+            {
+                "type": self.type,
+                "precision": self.precision,
+                "scale": self.scale,
+                "fields": [f.to_manifest() for f in self.fields] if self.fields else None,
+                "elementType": _analytics_type(self.element_type).to_manifest() if self.element_type else None,
+                "valueType": _analytics_type(self.value_type).to_manifest() if self.value_type else None,
+                "sourceFormat": self.source_format,
+            }
+        )
+
+
+def _analytics_type(value: AnalyticsType | AnalyticsTypeName) -> AnalyticsType:
+    return value if isinstance(value, AnalyticsType) else AnalyticsType(value)
+
+
+@dataclass
+class AnalyticsField:
+    """One named field of a STRUCT."""
+
+    name: str
+    type: AnalyticsType | AnalyticsTypeName
+    source_name: str | None = None
+
+    def to_manifest(self) -> dict[str, Any]:
+        return _drop_none(
+            {"name": self.name, "analytics": _analytics_type(self.type).to_manifest(), "sourceName": self.source_name}
+        )
+
+
+@dataclass
+class AnalyticsColumn:
+    """An analytics table column. ``type`` is a name such as ``"LONG"``, or an :class:`AnalyticsType` when it needs settings."""
+
+    #: Lowercase letters, digits and underscores: this is the name SQL uses.
+    name: str
+    type: AnalyticsType | AnalyticsTypeName
+    nullable: bool | None = None
+    #: Encrypted, and hidden from people and keys without unmask permission. STRING only.
+    masked: bool | None = None
+    comment: str | None = None
+    #: The key a load reads this column from, when it isn't the column name.
+    source_name: str | None = None
+    #: Other names agents may use for this column.
+    synonyms: Sequence[str] | None = None
+    #: Holds personal data.
+    pii: bool | None = None
+    #: Unit of measure, such as ``USD`` or ``ms``.
+    unit: str | None = None
+
+    def to_manifest(self) -> dict[str, Any]:
+        shape = _analytics_type(self.type)
+        return _drop_none(
+            {
+                "columnName": self.name,
+                "columnType": _ANALYTICS_COLUMN_TYPES.get(shape.type, "LONG_TEXT"),
+                "columnComment": self.comment,
+                "required": True if self.nullable is False else None,
+                "masked": self.masked,
+                "analytics": _drop_none(
+                    {
+                        **shape.to_manifest(),
+                        "synonyms": list(self.synonyms or []),
+                        "pii": self.pii,
+                        "unit": self.unit,
+                        "sourceName": self.source_name,
+                    }
+                ),
+            }
+        )
+
+
+class AnalyticsTable(Construct):
+    """A columnar table for large volumes of events or records, queried with SQL. Use :class:`Table` for rows people edit.
+
+    Args:
+        columns: The columns.
+        sql_name: The name SQL queries use. Defaults to the table name in snake_case.
+        partition_by: How rows are split into files, at most two:
+            ``[{"column": "seen_at", "transform": "DAY"}]``. ``transform`` is ``IDENTITY``, ``YEAR``, ``MONTH``,
+            ``DAY``, ``HOUR``, ``BUCKET`` or ``TRUNCATE``; the last two also take ``width``.
+        sort_by: The order rows are kept in inside each file: ``[{"column": "seen_at", "direction": "DESC"}]``,
+            with ``nullOrder`` ``NULLS_FIRST`` or ``NULLS_LAST`` if you need it.
+        row_level_security: Rules for which rows each role can read (see :class:`RowLevelSecurity`).
+    """
+
+    kind = "AnalyticsTable"
+    collection = "tables"
+
+    def __init__(
+        self,
+        project: Project,
+        logical_id: str,
+        *,
+        columns: Sequence[AnalyticsColumn],
+        name: str | None = None,
+        sql_name: str | None = None,
+        partition_by: Sequence[Mapping[str, Any]] | None = None,
+        sort_by: Sequence[Mapping[str, Any]] | None = None,
+        row_level_security: Sequence[Mapping[str, Any]] | None = None,
+    ) -> None:
+        def fail(why: str) -> None:
+            raise ConstructError(f"AnalyticsTable {logical_id}: {why}")
+
+        if not columns:
+            fail("needs at least one column.")
+        if sql_name is not None and not _SQL_NAME.match(sql_name):
+            fail(f'sql_name "{sql_name}" must use lowercase letters, digits and underscores.')
+        by_name: dict[str, AnalyticsColumn] = {}
+        for c in columns:
+            if not _SQL_NAME.match(c.name):
+                fail(f'column "{c.name}" must use lowercase letters, digits and underscores.')
+            if c.name in by_name:
+                fail(f'has two columns named "{c.name}".')
+            if c.masked and _analytics_type(c.type).type != "STRING":
+                fail(f'column "{c.name}" can\'t be masked: only STRING columns can.')
+            by_name[c.name] = c
+        if len(partition_by or []) > 2:
+            fail("can be partitioned by at most two columns.")
+        for p in partition_by or []:
+            if p.get("transform") in ("BUCKET", "TRUNCATE") and (p.get("width") or 0) <= 0:
+                fail(f'partition_by "{p.get("column")}" with {p["transform"]} needs a width above 0.')
+        for setting, entries in (("partition_by", partition_by), ("sort_by", sort_by)):
+            for entry in entries or []:
+                column = by_name.get(str(entry.get("column")))
+                if column is None:
+                    fail(f'{setting} column "{entry.get("column")}" is not a column.')
+                elif column.masked:
+                    fail(f'{setting} can\'t use the masked column "{column.name}".')
+        super().__init__(project, logical_id)
+        self.name = name or logical_id
+        self.sql_name = sql_name
+        self.columns = list(columns)
+        self.partition_by = [{"transform": "IDENTITY", **p} for p in partition_by or []]
+        self.sort_by = [{"direction": "ASC", **s} for s in sort_by or []]
+        for i, rule in enumerate(row_level_security or []):
+            RowLevelSecurity(project, f"{logical_id}-rls-{i + 1}", table=self, **dict(rule))
+
+    def _body(self) -> dict[str, Any]:
+        return {
+            "schema": _drop_none(
+                {
+                    "tableName": self.name,
+                    "dbType": "ANALYTICS",
+                    "columnDefinitions": [c.to_manifest() for c in self.columns],
+                    "analytics": _drop_none(
+                        {"sqlName": self.sql_name, "partitionSpec": self.partition_by, "sortOrder": self.sort_by}
+                    ),
+                }
+            )
         }
 
 
@@ -458,7 +786,8 @@ class Tool(Construct):
             tool type, and give ``config={"toolConfig": {"toolType": ..., "config": ...}}``.
         inputs: JSON Schema for the tool's input.
         outputs: JSON Schema for its output.
-        connectors: External connectors the tool uses.
+        connectors: The company's connections the tool uses: :class:`ExternalConnector` constructs or their logical ids.
+        secrets: The :class:`SecretRef` secrets the tool's script reads. The deploy checks they exist first.
         config: Any other tool settings.
         auth_gate: Verify before use. See :class:`AuthGate`.
     """
@@ -479,6 +808,7 @@ class Tool(Construct):
         connectors: Sequence[Any] | None = None,
         config: Mapping[str, Any] | None = None,
         auth_gate: AuthGate | None = None,
+        secrets: Sequence[Any] | None = None,
     ) -> None:
         if not source and "toolConfig" not in (config or {}):
             raise ConstructError(f"Tool {logical_id}: give source, or a built-in tool type in config['toolConfig'].")
@@ -493,6 +823,11 @@ class Tool(Construct):
         self.connectors = connectors
         self.config = dict(config or {})
         self.auth_gate = auth_gate
+        self.secrets = list(secrets or [])
+
+    def dependencies(self) -> list[str]:
+        verifier = _ref(self.auth_gate.verifier_tool) if self.auth_gate else None
+        return (_refs(self.secrets) or []) + ([verifier] if verifier else [])
 
     def _body(self) -> dict[str, Any]:
         gate = self.auth_gate.to_manifest() if self.auth_gate else None
@@ -673,8 +1008,20 @@ class FirewallPolicy(Construct):
         return {"name": self.name, "policy": self.policy}
 
 
+MCP_AUTH_TYPES = ("NONE", "API_KEY", "BEARER_TOKEN", "BASIC_AUTH", "CUSTOM_HEADERS")
+MCP_TRANSPORTS = ("HTTP_SSE", "STDIO")
+
+
 class McpServer(Construct):
-    """An MCP server your agents can use."""
+    """An MCP server agents can use, named with ``Agent(mcp_server=...)``.
+
+    Args:
+        url: The server's address (``https://`` or ``http://``).
+        auth_type: How Autessa signs in to the server: ``NONE``, ``API_KEY``, ``BEARER_TOKEN``, ``BASIC_AUTH`` or
+            ``CUSTOM_HEADERS``. Left out, the platform's default.
+        transport_type: How Autessa talks to the server: ``HTTP_SSE`` or ``STDIO``. Left out, the platform's default.
+        auth_secret: The :class:`SecretRef` Autessa signs in with.
+    """
 
     kind = "McpServer"
     collection = "mcpServers"
@@ -687,13 +1034,29 @@ class McpServer(Construct):
         url: str,
         name: str | None = None,
         description: str | None = None,
-        auth_type: Literal["NONE", "API_KEY", "BEARER_TOKEN", "BASIC_AUTH", "CUSTOM_HEADERS"] = "NONE",
-        transport_type: Literal["HTTP_SSE", "STDIO"] = "HTTP_SSE",
+        auth_type: Literal["NONE", "API_KEY", "BEARER_TOKEN", "BASIC_AUTH", "CUSTOM_HEADERS"] | None = None,
+        transport_type: Literal["HTTP_SSE", "STDIO"] | None = None,
         auth_secret: Any = None,
     ) -> None:
+        where = f"McpServer {logical_id}"
+        if not url or not isinstance(url, str):
+            raise ConstructError(f"{where} needs a url.")
+        url = url.strip()
+        if not url.lower().startswith(("https://", "http://")) and not url.startswith("{{"):
+            raise ConstructError(f"{where}: url must start with https:// or http://. Got: {url}")
+        auth_type = auth_type.strip().upper() if isinstance(auth_type, str) else auth_type  # type: ignore[assignment]
+        if auth_type is not None and auth_type not in MCP_AUTH_TYPES:
+            raise ConstructError(f"{where}: auth_type is one of {', '.join(MCP_AUTH_TYPES)}.")
+        transport_type = transport_type.strip().upper() if isinstance(transport_type, str) else transport_type  # type: ignore[assignment]
+        if transport_type is not None and transport_type not in MCP_TRANSPORTS:
+            raise ConstructError(f"{where}: transport_type is one of {', '.join(MCP_TRANSPORTS)}.")
         super().__init__(project, logical_id)
         self.url, self.name, self.description = url, name or logical_id, description
         self.auth_type, self.transport_type, self.auth_secret = auth_type, transport_type, auth_secret
+
+    def dependencies(self) -> list[str]:
+        ref = _ref(self.auth_secret)
+        return [ref] if ref else []
 
     def _body(self) -> dict[str, Any]:
         return {
@@ -741,6 +1104,9 @@ class Agent(Construct):
             its settings (``{"policy": {...}, "name": ...}``, or the policy itself), which make a
             policy named ``<logical id>Firewall``.
         memory: Conversation memory settings (``True``, or a mapping), sent as the agent's ``memory``.
+        greeting: The first thing the agent says (voice and chat).
+        voice: The voice it speaks with on calls.
+        max_iterations: The most model turns in one reply (tool calls included), at least 1.
         table: A table it works with.
         mcp_server: An MCP server it can use.
         agent: Any other agent settings, passed through as they are. A key here wins over the
@@ -764,7 +1130,14 @@ class Agent(Construct):
         table: Any = None,
         mcp_server: Any = None,
         agent: Mapping[str, Any] | None = None,
+        greeting: str | None = None,
+        voice: str | None = None,
+        max_iterations: int | None = None,
     ) -> None:
+        if max_iterations is not None and (
+            not isinstance(max_iterations, int) or isinstance(max_iterations, bool) or max_iterations < 1
+        ):
+            raise ConstructError(f"Agent {logical_id}: max_iterations must be a whole number, at least 1.")
         if model is not None and (not isinstance(model, str) or not model.strip()):
             raise ConstructError(f"Agent {logical_id}: model must be small, large or a model catalog slug.")
         if memory is not None and not isinstance(memory, (bool, Mapping)):
@@ -775,6 +1148,7 @@ class Agent(Construct):
         self.name = name or logical_id
         self.instructions, self.model = instructions, model
         self.memory = dict(memory) if isinstance(memory, Mapping) else memory
+        self.greeting, self.voice, self.max_iterations = greeting, voice, max_iterations
         self.tools, self.table, self.mcp_server = tools, table, mcp_server
         self._firewall_ref = self._firewall(project, firewall) if firewall is not None else None
         self.config = dict(agent or {})
@@ -804,7 +1178,14 @@ class Agent(Construct):
         ``instructions`` is written as ``agentInstructions``; ``small`` / ``large`` as the platform's model names;
         a catalog slug as ``customModel``. A passthrough ``instructions`` or ``model`` still wins over the short form.
         """
-        short: dict[str, Any] = {"agentInstructions": self.instructions, **_model_settings(self.model), "memory": self.memory}
+        short: dict[str, Any] = {
+            "agentInstructions": self.instructions,
+            **_model_settings(self.model),
+            "memory": self.memory,
+            "greeting": self.greeting,
+            "voice": self.voice,
+            "maxIterations": self.max_iterations,
+        }
         short = _drop_none(short)
         if short and self.table is None and self.mcp_server is None:
             # The platform picks MCP or SEARCH itself for an agent bound to a server or a table.
@@ -815,15 +1196,19 @@ class Agent(Construct):
                     short.pop(k, None)
         return _drop_none({**short, **self.config})
 
+    def dependencies(self) -> list[str]:
+        others = (_ref(self.mcp_server), _ref(self.table), _ref(self._firewall_ref))
+        return (_refs(self.tools) or []) + [r for r in others if r]
+
     def _body(self) -> dict[str, Any]:
         tool_refs = _refs(self.tools)
-        agent = self.settings()
+        # The deploy reads the agent's name in its settings; a passthrough name still wins.
+        agent = {"name": self.name, **self.settings()}
         if tool_refs:
             # The deploy wires an agent's tools from agent.tools (each toolId becomes the tool's id in the tenant);
             # toolRefs only orders the deploy. Without this the agent is created with no tools.
             agent = {**agent, "tools": [{"toolId": ref} for ref in tool_refs]}
         return {
-            "name": self.name,
             "agent": agent,
             "toolRefs": tool_refs,
             "autessaDbTableRef": _ref(self.table),
@@ -833,7 +1218,13 @@ class Agent(Construct):
 
 
 class Manager(Construct):
-    """A manager that routes work between agents."""
+    """A manager: one entry point that hands each request to the right one of its agents.
+
+    Args:
+        agents: The agents it hands requests to (at least one).
+        instructions: How the manager picks an agent.
+        config: Other manager settings, passed through as they are.
+    """
 
     kind = "Manager"
     collection = "managers"
@@ -848,20 +1239,49 @@ class Manager(Construct):
         instructions: str | None = None,
         config: Mapping[str, Any] | None = None,
     ) -> None:
+        if not agents or isinstance(agents, (str, Mapping)):
+            raise ConstructError(f"Manager {logical_id} needs at least one agent.")
         super().__init__(project, logical_id)
-        self.name, self.agents, self.instructions = name or logical_id, agents, instructions
+        self.name, self.agents, self.instructions = name or logical_id, list(agents), instructions
         self.config = dict(config or {})
 
+    def dependencies(self) -> list[str]:
+        return _refs(self.agents) or []
+
     def _body(self) -> dict[str, Any]:
-        return {
-            "name": self.name,
-            "manager": _drop_none({"instructions": self.instructions, **self.config}),
-            "agentRefs": _refs(self.agents),
-        }
+        refs = _refs(self.agents)
+        manager: dict[str, Any] = {"name": self.name, "managerType": "SIMPLE"}
+        manager.update(_drop_none({"instructions": self.instructions, **self.config}))
+        if "agents" not in manager:
+            # The manager's own agents list is what attaches them (each agentId becomes the real id at deploy);
+            # agentRefs only orders the deploy.
+            manager["agents"] = [{"agentId": ref} for ref in refs or []]
+        return {"manager": manager, "agentRefs": refs}
+
+
+#: The platform's events for the row changes a trigger can name.
+TRIGGER_EVENTS: Mapping[str, str] = {"ROW_INSERTED": "INSERT", "ROW_UPDATED": "UPDATE", "ROW_DELETED": "DELETE", "ROW_CHANGED": "ANY"}
+
+
+def trigger_id(logical_id: str) -> str:
+    """The trigger's id: the same on every deploy (and in every Autessa SDK), so later deploys update it in place."""
+    h = hashlib.sha256(f"autessa.trigger:{logical_id}".encode()).hexdigest()
+    return f"{h[0:8]}-{h[8:12]}-5{h[13:16]}-a{h[17:20]}-{h[20:32]}"
 
 
 class Trigger(Construct):
-    """Run a tool, agent or manager (or update the table) when table rows change."""
+    """Runs a tool, an agent or a manager, or changes rows, when a table's rows change. It deploys with its table.
+
+    Args:
+        table: The table whose rows it watches.
+        trigger_type: When it fires: ``ROW_INSERTED``, ``ROW_UPDATED``, ``ROW_DELETED`` or ``ROW_CHANGED``.
+        condition: The platform's condition for firing, instead of the plain event ``trigger_type`` names.
+        invoke_tool, invoke_agent, invoke_manager: What it runs, or
+        update_db: the rows it changes, in the platform's ``updateDbActionConfig`` shape. Give exactly one.
+        action_config: Other settings of the run (its ``toolExecutionRequest``, ``agentExecutionRequest`` or
+            ``managerExecutionRequest`` among them).
+        enabled: ``False`` leaves it in place without firing.
+    """
 
     kind = "Trigger"
     collection = "triggers"
@@ -872,70 +1292,159 @@ class Trigger(Construct):
         logical_id: str,
         *,
         table: Any,
-        trigger_type: str,
+        trigger_type: str | None = None,
         condition: Mapping[str, Any] | None = None,
         invoke_tool: Any = None,
         invoke_agent: Any = None,
         invoke_manager: Any = None,
         update_db: Mapping[str, Any] | None = None,
+        action_config: Mapping[str, Any] | None = None,
         name: str | None = None,
         description: str | None = None,
         enabled: bool = True,
         priority: int | None = None,
     ) -> None:
-        super().__init__(project, logical_id)
-        self.table, self.trigger_type, self.condition = table, trigger_type, condition
-        self.invoke_tool, self.invoke_agent, self.invoke_manager = invoke_tool, invoke_agent, invoke_manager
-        self.update_db, self.name, self.description = update_db, name or logical_id, description
-        self.enabled, self.priority = enabled, priority
+        where = f"Trigger {logical_id}"
+        if table is None:
+            raise ConstructError(f"{where} needs a table.")
+        if trigger_type is None and condition is None:
+            raise ConstructError(f'{where} needs trigger_type, for example trigger_type="ROW_INSERTED".')
         if sum(x is not None for x in (invoke_tool, invoke_agent, invoke_manager, update_db)) != 1:
-            raise ConstructError(f"Trigger {logical_id}: give exactly one action.")
+            raise ConstructError(f"{where}: give exactly one action: invoke_tool, invoke_agent, invoke_manager or update_db.")
+        if action_config is not None and update_db is not None:
+            raise ConstructError(f"{where}: action_config goes with invoke_tool, invoke_agent or invoke_manager.")
+        super().__init__(project, logical_id)
+        self.table, self.condition = table, None if condition is None else dict(condition)
+        self.trigger_type = None if trigger_type is None else trigger_type.strip().upper()
+        self.invoke_tool, self.invoke_agent, self.invoke_manager = invoke_tool, invoke_agent, invoke_manager
+        self.update_db, self.action_config = update_db, dict(action_config or {})
+        self.name, self.description = name or logical_id, description
+        self.enabled, self.priority = enabled, priority
 
-    def _body(self) -> dict[str, Any]:
-        def action(target: Any) -> dict[str, Any] | None:
-            return {"targetRef": _ref(target)} if target is not None else None
+    @property
+    def trigger_id(self) -> str:
+        return trigger_id(self.logical_id)
 
-        return {
-            "triggerName": self.name,
-            "description": self.description,
+    def _target(self) -> Any:
+        return next((t for t in (self.invoke_tool, self.invoke_agent, self.invoke_manager) if t is not None), None)
+
+    def dependencies(self) -> list[str]:
+        target = self._target()
+        return [r for r in (_ref(self.table), _ref(target)) if r]
+
+    def _run(self, request: str, id_field: str, target: Any) -> dict[str, Any]:
+        """The target's logical id in its execution request, swapped for the real id at deploy."""
+        config = dict(self.action_config)
+        config[request] = {**dict(config.get(request) or {}), id_field: _ref(target)}
+        return config
+
+    def to_manifest(self) -> dict[str, Any]:
+        """The trigger as its table's schema stores it (``dbTriggers``), with ``tableRef`` naming that table."""
+        if self.invoke_tool is not None:
+            action_type, key = "INVOKE_TOOL", "invokeToolActionConfig"
+            action = self._run("toolExecutionRequest", "toolId", self.invoke_tool)
+        elif self.invoke_agent is not None:
+            action_type, key = "INVOKE_AGENT", "invokeAgentActionConfig"
+            action = self._run("agentExecutionRequest", "agentId", self.invoke_agent)
+        elif self.invoke_manager is not None:
+            action_type, key = "INVOKE_MANAGER", "invokeManagerActionConfig"
+            action = self._run("managerExecutionRequest", "managerId", self.invoke_manager)
+        else:
+            action_type, key, action = "UPDATE_AUTESSADB", "updateDbActionConfig", dict(self.update_db or {})
+        condition = self.condition
+        if condition is None:
+            condition = {"event": TRIGGER_EVENTS.get(str(self.trigger_type), self.trigger_type)}
+        out: dict[str, Any] = {
+            "logicalId": self.logical_id,
             "tableRef": _ref(self.table),
-            "triggerType": self.trigger_type,
-            "condition": dict(self.condition) if self.condition else None,
-            "enabled": self.enabled,
-            "priority": self.priority,
-            "invokeToolActionConfig": action(self.invoke_tool),
-            "invokeAgentActionConfig": action(self.invoke_agent),
-            "invokeManagerActionConfig": action(self.invoke_manager),
-            "updateDbActionConfig": dict(self.update_db) if self.update_db else None,
+            "triggerId": self.trigger_id,
+            "triggerName": self.name,
         }
+        if self.description is not None:
+            out["description"] = self.description
+        out.update(triggerType=action_type, condition=condition, enabled=self.enabled)
+        if self.priority is not None:
+            out["priority"] = self.priority
+        out[key] = action
+        return out
 
 
 class ScheduledEvent(Construct):
-    """Run a tool, agent or manager on a schedule (for example ``{"cron": "0 9 * * MON"}``)."""
+    """Run a tool, agent or manager on a schedule (for example ``{"cron": "0 9 * * MON", "timeZone": "UTC"}``)."""
 
     kind = "ScheduledEvent"
     collection = "scheduledEvents"
 
     def __init__(self, project: Project, logical_id: str, *, target: Any, config: Mapping[str, Any]) -> None:
+        if target is None:
+            raise ConstructError(f"ScheduledEvent {logical_id} needs a target: a tool, agent or manager.")
+        if not config:
+            raise ConstructError(f'ScheduledEvent {logical_id} needs a schedule, for example config={{"cron": "0 9 * * MON"}}.')
         super().__init__(project, logical_id)
         self.target, self.config = target, dict(config)
 
-    def _body(self) -> dict[str, Any]:
-        return {"targetRef": _ref(self.target), "config": self.config}
+    def dependencies(self) -> list[str]:
+        return [str(_ref(self.target))]
+
+    def to_manifest(self) -> dict[str, Any]:
+        return {"logicalId": self.logical_id, "config": self.config, "targetRef": _ref(self.target)}
 
 
 class Webhook(Construct):
-    """An incoming webhook that runs a tool, agent or manager."""
+    """An incoming webhook that runs a tool, agent or manager, or adds a table row."""
 
     kind = "Webhook"
     collection = "webhooks"
 
     def __init__(self, project: Project, logical_id: str, *, target: Any, config: Mapping[str, Any] | None = None) -> None:
+        if target is None:
+            raise ConstructError(f"Webhook {logical_id} needs a target: a tool, agent, manager or table.")
         super().__init__(project, logical_id)
         self.target, self.config = target, dict(config or {})
 
+    def dependencies(self) -> list[str]:
+        return [str(_ref(self.target))]
+
+    def to_manifest(self) -> dict[str, Any]:
+        # The config is written even when empty, as the other SDKs do.
+        return {"logicalId": self.logical_id, "config": self.config, "targetRef": _ref(self.target)}
+
+
+_CONNECTOR_TYPE = re.compile(r"^[A-Z][A-Z0-9_]*$")
+
+
+class ExternalConnector(Construct):
+    """A connection the company already has, such as a mailbox or a CRM, for tools to use with ``Tool(connectors=...)``.
+
+    A deploy never creates one or touches its sign-in: it links to the tenant's connection of this type (and name,
+    when you give one)::
+
+        inbox = ExternalConnector(project, "Inbox", connector_type="GMAIL", connector_name="Support inbox")
+        Tool(project, "ReadMail", source="tools/read_mail.as", connectors=[inbox])
+
+    Args:
+        connector_type: The kind of connection, for example ``GMAIL``, ``OUTLOOK``, ``SLACK`` or ``HUBSPOT``.
+        connector_name: The connection's name in the tenant, when the company has more than one of this type.
+    """
+
+    kind = "ExternalConnector"
+    collection = "externalConnectors"
+
+    def __init__(
+        self, project: Project, logical_id: str, *, connector_type: str, connector_name: str | None = None
+    ) -> None:
+        kind = str(connector_type or "").strip().upper()
+        if not kind:
+            raise ConstructError(f"ExternalConnector {logical_id} needs a connector_type, such as GMAIL.")
+        if not _CONNECTOR_TYPE.match(kind):
+            raise ConstructError(
+                f'ExternalConnector {logical_id}: "{connector_type}" is not a connector type, such as GMAIL or SLACK.'
+            )
+        super().__init__(project, logical_id)
+        self.connector_type, self.connector_name = kind, connector_name
+
     def _body(self) -> dict[str, Any]:
-        return {"targetRef": _ref(self.target), "config": self.config or None}
+        return {"connectorName": self.connector_name, "connectorType": self.connector_type}
 
 
 APP_AUTH_MODES = ("COMPANY_MEMBERS", "PUBLIC", "CUSTOM_AUTH", "TOKEN")
@@ -1037,6 +1546,10 @@ class App(Construct):
             ``{"tools": [...], "agents": [...], "managers": [...], "tables": [{"table": t, "operations": ["READ"]}]}``.
             Leave it out to keep the app's grants as they are. Not for a ``COMPANY_MEMBERS`` app, which acts as each
             viewer.
+        publish: Publish the pushed files, so visitors get them (the default), or ``False`` to only push them and
+            publish from Autessa later.
+        delete_missing_files: ``False`` keeps the app's files that are no longer in its folder. The platform deletes
+            them otherwise.
     """
 
     kind = "App"
@@ -1058,9 +1571,13 @@ class App(Construct):
         tools: Sequence[Any] | None = None,
         tables: Sequence[Any] | None = None,
         grants: Mapping[str, Any] | None = None,
+        description: str | None = None,
+        publish: bool = True,
+        delete_missing_files: bool | None = None,
     ) -> None:
         super().__init__(project, logical_id)
         self.dir, self.entry, self.name = dir, entry, name or logical_id
+        self.description, self.publish, self.delete_missing_files = description, publish, delete_missing_files
         self.grants = _app_grants(logical_id, grants) if grants is not None else None
         self.auth = _app_auth(logical_id, auth) if auth else None
         if custom_domain and self.auth and self.auth["mode"] == "COMPANY_MEMBERS":
@@ -1074,10 +1591,20 @@ class App(Construct):
         self.build_command, self.out_dir = build_command, out_dir
         self.agents, self.tools, self.tables = agents, tools, tables
 
+    def dependencies(self) -> list[str]:
+        """The app's agents, tools and tables, then what its grants name."""
+        out = [*(_refs(self.agents) or []), *(_refs(self.tools) or []), *(_refs(self.tables) or [])]
+        g = self.grants or {}
+        out += [*(g.get("tools") or []), *(g.get("agents") or []), *(g.get("managers") or [])]
+        return out + [t["table"] for t in g.get("tables") or []]
+
     def _body(self) -> dict[str, Any]:
         return {
             "name": self.name,
+            "description": self.description,
             "dir": self.dir,
+            "publish": self.publish,
+            "deleteMissingFiles": self.delete_missing_files,
             "entry": self.entry,
             "customDomain": self.custom_domain,
             "auth": self.auth,
@@ -1177,6 +1704,12 @@ class PhoneNumber(Construct):
         self.voice = None if voice is None else str(voice)
         self.greeting = None if greeting is None else str(greeting)
 
+    def dependencies(self) -> list[str]:
+        if self.agent is not None:
+            return [str(_ref(self.agent))]
+        secret = (self.external_agent or {}).get("authSecretRef")
+        return [secret] if secret else []
+
     def _body(self) -> dict[str, Any]:
         routing = {"agentRef": _ref(self.agent)} if self.agent is not None else {"externalAgent": self.external_agent}
         requirement = None
@@ -1237,6 +1770,9 @@ class AppKey(Construct):
         self.rate_limit_per_day = rate_limit_per_day
         self.rotation = rotation
 
+    def dependencies(self) -> list[str]:
+        return (_refs(self.bound_tools) or []) + [str(_ref(s.get("ref"))) for s in self.scopes]
+
     def _body(self) -> dict[str, Any]:
         return {
             "name": self.name,
@@ -1247,6 +1783,686 @@ class AppKey(Construct):
             "rateLimitPerMinute": self.rate_limit_per_minute,
             "rateLimitPerDay": self.rate_limit_per_day,
             "rotation": self.rotation,
+        }
+
+
+class WorkQueue(Construct):
+    """A work queue. Tools and apps name it with ``queue.id_ref``.
+
+    Args:
+        runtime: ``WORKER`` (default) for long work, ``LAMBDA`` for short work. It can't change once the queue exists.
+        max_concurrency: Items at once to start with; left out means no limit. Once someone changes it in the
+            tenant, their value stays.
+        timeout_seconds: Time limit for each try of an item.
+        stages: Stage names. An earlier stage's items run first.
+        pause_for_upgrades: Hold the queue while a deploy changes the project, and until its upgrade steps are done.
+        workers: Which workers take its items. ``INTAKE`` only takes new files in, ``MODEL_CALLS`` is for items that
+            are one AI model call each, ``STANDARD`` is everything else. The first two need bulk processing, which
+            Autessa turns on for a company.
+        stale_after_upgrade: An item queued before a deploy that changed an agent or tool it names (or before a
+            release that breaks queued work) completes without running, with the result
+            ``{"skipped": "STALE_AFTER_UPGRADE"}``. The project queues it again.
+        refuse_while_update_required: While the project has a required update or upgrade step to finish, new work
+            is refused (HTTP 409, code ``APP_UPDATE_REQUIRED``). Work that running items queue still goes on.
+            Default ``True``; pass ``False`` to keep taking work.
+    """
+
+    kind = "WorkQueue"
+    collection = "workQueues"
+
+    def __init__(
+        self,
+        project: Project,
+        logical_id: str,
+        *,
+        name: str | None = None,
+        description: str | None = None,
+        runtime: Literal["WORKER", "LAMBDA"] | None = None,
+        max_concurrency: int | None = None,
+        max_attempts: int | None = None,
+        timeout_seconds: int | None = None,
+        stages: Sequence[str] | None = None,
+        pause_for_upgrades: bool = False,
+        workers: Literal["STANDARD", "INTAKE", "MODEL_CALLS"] | None = None,
+        stale_after_upgrade: bool = False,
+        refuse_while_update_required: bool = True,
+    ) -> None:
+        limits = {"max_concurrency": max_concurrency, "max_attempts": max_attempts, "timeout_seconds": timeout_seconds}
+        for field_name, value in limits.items():
+            if value is not None and (not isinstance(value, int) or isinstance(value, bool) or value < 1):
+                raise ConstructError(f"WorkQueue {logical_id}: {field_name} must be a whole number, 1 or more.")
+        super().__init__(project, logical_id)
+        self.name = name or logical_id
+        self.description = description
+        self.runtime = runtime
+        self.max_concurrency = max_concurrency
+        self.max_attempts = max_attempts
+        self.timeout_seconds = timeout_seconds
+        self.stages = list(stages or [])
+        self.pause_for_upgrades = pause_for_upgrades
+        self.workers = workers
+        self.stale_after_upgrade = stale_after_upgrade
+        self.refuse_while_update_required = refuse_while_update_required
+
+    def _body(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "description": self.description,
+            "runtime": self.runtime,
+            "maxConcurrency": self.max_concurrency,
+            "maxAttempts": self.max_attempts,
+            "timeoutSeconds": self.timeout_seconds,
+            "stages": self.stages,
+            "pauseForUpgrades": self.pause_for_upgrades or None,
+            "workers": self.workers,
+            "staleAfterUpgrade": self.stale_after_upgrade or None,
+            # Only the change from the platform's default is written.
+            "refuseWhileUpdateRequired": None if self.refuse_while_update_required else False,
+        }
+
+
+class UpgradeStep(Construct):
+    """A change to a tenant's existing data that a release needs once, such as filling a new column.
+
+    Steps run after the deploy, in the order you declare them, once per tenant. The tool gets ``stepId`` and
+    ``cursor`` (``""`` at first) and does one page. It returns ``{"done": True}`` when nothing is left, otherwise
+    the ``cursor`` to continue from; ``processed`` and ``total`` show progress. A page can run twice, so make it
+    safe to repeat. A step that ran never runs again: give the next change a new logical id.
+
+    Args:
+        tool: The tool that does the work.
+        background: Let queues marked ``pause_for_upgrades`` run while this step does.
+        new_tenants: Also run where the project is deployed for the first time.
+        required: The project's queues take no new work until this step is done. A step that fails shows in the
+            app's update status, and a company admin's Update tries it again.
+    """
+
+    kind = "UpgradeStep"
+    collection = "upgradeSteps"
+
+    def __init__(
+        self,
+        project: Project,
+        logical_id: str,
+        *,
+        tool: Any,
+        description: str | None = None,
+        background: bool = False,
+        new_tenants: bool = False,
+        required: bool = False,
+    ) -> None:
+        if not tool:
+            raise ConstructError(f"UpgradeStep {logical_id} needs a tool.")
+        super().__init__(project, logical_id)
+        self.tool, self.description = tool, description
+        self.background, self.new_tenants, self.required = background, new_tenants, required
+
+    def dependencies(self) -> list[str]:
+        return [str(_ref(self.tool))]
+
+    def _body(self) -> dict[str, Any]:
+        return {
+            "description": self.description,
+            "tool": _ref(self.tool),
+            "background": self.background or None,
+            "newTenants": self.new_tenants or None,
+            "required": self.required or None,
+        }
+
+
+def _whole(where: str, field_name: str, value: Any, least: int, most: int) -> None:
+    if value is not None and (not isinstance(value, int) or isinstance(value, bool) or not least <= value <= most):
+        raise ConstructError(f"{where}: {field_name} must be a whole number from {least} to {most}.")
+
+
+class LiveCount(Construct):
+    """Counts of a table's rows, kept current as rows change, so counting millions of rows is quick.
+
+    At most 10 per table.
+
+    Args:
+        columns: Up to 12 columns to count by, first the one most questions name one value of. For a column with a
+            different value on every row, pass ``{"column": name, "only": [values]}``: it tells apart just not set,
+            empty and those values.
+    """
+
+    kind = "LiveCount"
+    collection = "liveCounts"
+
+    def __init__(
+        self, project: Project, logical_id: str, *, table: Any, columns: Sequence[str | Mapping[str, Any]]
+    ) -> None:
+        if not table:
+            raise ConstructError(f"LiveCount {logical_id} needs a table.")
+        if not 1 <= len(columns) <= 12:
+            raise ConstructError(f"LiveCount {logical_id} needs 1 to 12 columns.")
+        super().__init__(project, logical_id)
+        self.table, self.columns = table, [c if isinstance(c, str) else dict(c) for c in columns]
+
+    def dependencies(self) -> list[str]:
+        return [str(_ref(self.table))]
+
+    def _body(self) -> dict[str, Any]:
+        return {"table": _ref(self.table), "columns": self.columns}
+
+
+class ChangeLog(Construct):
+    """Keeps every change to some columns of a table: the old and new value, who and when.
+
+    Entries can't be edited or deleted. One per table. A masked column's changes are kept without its value.
+    """
+
+    kind = "ChangeLog"
+    collection = "changeLogs"
+
+    def __init__(self, project: Project, logical_id: str, *, table: Any, columns: Sequence[str]) -> None:
+        if not table:
+            raise ConstructError(f"ChangeLog {logical_id} needs a table.")
+        if not columns:
+            raise ConstructError(f"ChangeLog {logical_id} needs columns.")
+        super().__init__(project, logical_id)
+        self.table, self.columns = table, list(columns)
+
+    def dependencies(self) -> list[str]:
+        return [str(_ref(self.table))]
+
+    def _body(self) -> dict[str, Any]:
+        return {"table": _ref(self.table), "columns": self.columns}
+
+
+class BucketFeed(Construct):
+    """What to do with files that arrive in a bucket the company connects.
+
+    The company adds its buckets in the tenant, through one of ``connection_tools``; a deploy never changes them.
+
+    Args:
+        queue: Each new file is put here once.
+        tool: Handles one file.
+        stage: The queue stage its items get.
+        file_tools: Tools whose scripts may read, tag and write files. The handling tool always may.
+        connection_tools: Tools whose scripts may add, change, test and stop bucket connections.
+        check_every_minutes: How often a watched bucket is checked. Default 5.
+        full_check_every_hours: How often all of a watched bucket is read again. Default 24.
+    """
+
+    kind = "BucketFeed"
+    collection = "bucketFeeds"
+
+    def __init__(
+        self,
+        project: Project,
+        logical_id: str,
+        *,
+        queue: Any,
+        tool: Any,
+        stage: str | None = None,
+        file_tools: Sequence[Any] | None = None,
+        connection_tools: Sequence[Any] | None = None,
+        check_every_minutes: int | None = None,
+        full_check_every_hours: int | None = None,
+        max_attempts: int | None = None,
+        timeout_seconds: int | None = None,
+    ) -> None:
+        where = f"BucketFeed {logical_id}"
+        if not queue or not tool:
+            raise ConstructError(f"{where} needs a queue and a tool.")
+        _whole(where, "check_every_minutes", check_every_minutes, 1, 1440)
+        _whole(where, "full_check_every_hours", full_check_every_hours, 1, 720)
+        _whole(where, "max_attempts", max_attempts, 1, 100)
+        _whole(where, "timeout_seconds", timeout_seconds, 1, 43200)
+        super().__init__(project, logical_id)
+        self.queue, self.tool, self.stage = queue, tool, stage
+        self.file_tools, self.connection_tools = file_tools, connection_tools
+        self.check_every_minutes, self.full_check_every_hours = check_every_minutes, full_check_every_hours
+        self.max_attempts, self.timeout_seconds = max_attempts, timeout_seconds
+
+    def dependencies(self) -> list[str]:
+        return [str(_ref(self.queue)), str(_ref(self.tool)), *(_refs(self.file_tools) or []), *(_refs(self.connection_tools) or [])]
+
+    def _body(self) -> dict[str, Any]:
+        return {
+            "queue": _ref(self.queue),
+            "tool": _ref(self.tool),
+            "stage": self.stage,
+            "fileTools": _refs(self.file_tools),
+            "connectionTools": _refs(self.connection_tools),
+            "checkEveryMinutes": self.check_every_minutes,
+            "fullCheckEveryHours": self.full_check_every_hours,
+            "maxAttempts": self.max_attempts,
+            "timeoutSeconds": self.timeout_seconds,
+        }
+
+
+class Check(Construct):
+    """A tool the platform runs again and again, to find and fix what got stuck.
+
+    Never two runs at once. After failures it runs less often, until one works.
+
+    Args:
+        queue: Best a queue of its own, so other work can't hold it up.
+        tool: Gets ``event`` (``CHECK``) and ``check``, the logical id.
+        every_seconds: 15 seconds to a day.
+    """
+
+    kind = "Check"
+    collection = "checks"
+
+    def __init__(
+        self,
+        project: Project,
+        logical_id: str,
+        *,
+        queue: Any,
+        tool: Any,
+        every_seconds: int,
+        timeout_seconds: int | None = None,
+    ) -> None:
+        if not queue or not tool:
+            raise ConstructError(f"Check {logical_id} needs a queue and a tool.")
+        _whole(f"Check {logical_id}", "every_seconds", every_seconds, 15, 86400)
+        _whole(f"Check {logical_id}", "timeout_seconds", timeout_seconds, 1, 43200)
+        super().__init__(project, logical_id)
+        self.queue, self.tool = queue, tool
+        self.every_seconds, self.timeout_seconds = every_seconds, timeout_seconds
+
+    def dependencies(self) -> list[str]:
+        return [str(_ref(self.queue)), str(_ref(self.tool))]
+
+    def _body(self) -> dict[str, Any]:
+        return {
+            "queue": _ref(self.queue),
+            "tool": _ref(self.tool),
+            "everySeconds": self.every_seconds,
+            "timeoutSeconds": self.timeout_seconds,
+        }
+
+
+@dataclass(frozen=True)
+class UploadKeys:
+    """Who may make an :class:`UploadTable`'s upload keys, and the role the keys act under.
+
+    Args:
+        managed_by: The project :class:`Role` whose people make, rotate and revoke the keys from the project's apps.
+        acts_as: The project :class:`Role` the keys act under. It must be another role, held by nobody, whose only
+            access is writing this table: ``permissions=["<table>_WRITE"]`` or one table policy on this table.
+    """
+
+    managed_by: Any
+    acts_as: Any
+
+    @classmethod
+    def of(cls, where: str, value: UploadKeys | Mapping[str, Any] | None) -> UploadKeys | None:
+        if value is None or isinstance(value, UploadKeys):
+            keys = value
+        elif isinstance(value, Mapping):
+            unknown = set(value) - {"managed_by", "acts_as", "managedBy", "actsAs"}
+            if unknown:
+                raise ConstructError(f"{where}: upload_keys takes managed_by and acts_as only, not {sorted(unknown)}.")
+            keys = cls(value.get("managed_by", value.get("managedBy")), value.get("acts_as", value.get("actsAs")))
+        else:
+            raise ConstructError(f"{where}: upload_keys is UploadKeys(managed_by=..., acts_as=...).")
+        if keys is None:
+            return None
+        if not keys.managed_by or not keys.acts_as:
+            raise ConstructError(
+                f"{where}: upload_keys needs managed_by (the project role whose people make the keys) "
+                "and acts_as (the project role the keys act under)."
+            )
+        if _ref(keys.managed_by) == _ref(keys.acts_as):
+            raise ConstructError(
+                f"{where}: upload_keys needs two roles: the keys can't act under the role of the people who make them."
+            )
+        return keys
+
+    def to_manifest(self) -> dict[str, Any]:
+        return {"managedBy": _ref(self.managed_by), "actsAs": _ref(self.acts_as)}
+
+
+class UploadTable(Construct):
+    """A table files are uploaded into. Rows that an app or tool adds start the table's triggers as usual.
+
+    Args:
+        queue: With ``tool``: the rows an upload adds go on this queue in the same transaction, so none is ever missed.
+        tool: Gets ``event`` (``UPLOADED``), ``uploadTable`` and ``rowIds``. It can run twice for a row.
+        upload_keys_only: A key for this table alone may upload files and do nothing else to it.
+        upload_keys: Let the company make its own keys for sending files into this table alone, from the project's
+            apps: ``UploadKeys(managed_by=role, acts_as=role)``. Needs ``upload_keys_only``. Rows a key sends have
+            ``uploaded_by`` set to ``upload-key:<key id>``.
+        own_events: Keep its events apart from other tables' events. Needs bulk processing, which Autessa turns on
+            for a company.
+    """
+
+    kind = "UploadTable"
+    collection = "uploadTables"
+
+    def __init__(
+        self,
+        project: Project,
+        logical_id: str,
+        *,
+        table: Any,
+        queue: Any = None,
+        tool: Any = None,
+        priority: int | None = None,
+        max_attempts: int | None = None,
+        timeout_seconds: int | None = None,
+        upload_keys_only: bool = False,
+        own_events: bool = False,
+        upload_keys: UploadKeys | Mapping[str, Any] | None = None,
+    ) -> None:
+        where = f"UploadTable {logical_id}"
+        if not table:
+            raise ConstructError(f"{where} needs a table.")
+        if bool(queue) != bool(tool):
+            raise ConstructError(f"{where} needs both queue and tool, or neither.")
+        if not queue and not upload_keys_only and not own_events:
+            raise ConstructError(f"{where} sets nothing: give it queue and tool, upload_keys_only or own_events.")
+        _whole(where, "priority", priority, 0, 1000)
+        _whole(where, "max_attempts", max_attempts, 1, 100)
+        _whole(where, "timeout_seconds", timeout_seconds, 1, 43200)
+        keys = UploadKeys.of(where, upload_keys)
+        if keys is not None and not upload_keys_only:
+            raise ConstructError(f"{where}: upload_keys needs upload_keys_only=True, so its keys can only send files.")
+        super().__init__(project, logical_id)
+        self.upload_keys = keys
+        self.table, self.queue, self.tool = table, queue, tool
+        self.priority, self.max_attempts, self.timeout_seconds = priority, max_attempts, timeout_seconds
+        self.upload_keys_only, self.own_events = upload_keys_only, own_events
+
+    def dependencies(self) -> list[str]:
+        keys = self.upload_keys
+        refs = (self.table, self.queue, self.tool, keys.managed_by if keys else None, keys.acts_as if keys else None)
+        return [r for r in (_ref(x) for x in refs) if r]
+
+    def _body(self) -> dict[str, Any]:
+        return {
+            "table": _ref(self.table),
+            "queue": _ref(self.queue),
+            "tool": _ref(self.tool),
+            "priority": self.priority,
+            "maxAttempts": self.max_attempts,
+            "timeoutSeconds": self.timeout_seconds,
+            "uploadKeysOnly": self.upload_keys_only or None,
+            "ownEvents": self.own_events or None,
+            "uploadKeys": None if self.upload_keys is None else self.upload_keys.to_manifest(),
+        }
+
+
+class NotifyTarget(Construct):
+    """A named place the project's scripts send notices to: an outbound webhook, signed and retried.
+
+    The company sets its https address in the tenant, through a script of one of ``admin_tools``
+    (``notify.setUrl``); a deploy never sets or reads it. Scripts send with ``notify.send``. Each delivery is signed
+    like every Autessa webhook: check it with :func:`autessa.core.verify_webhook`, and use the
+    ``X-Autessa-Delivery`` header, the same on every try, to drop repeats.
+
+    Args:
+        sender_tools: Tools whose scripts may send to it.
+        admin_tools: Tools whose scripts may set, clear and re-key its address. They may send too.
+        description: What it is for, shown to whoever sets the address (at most 500 characters).
+    """
+
+    kind = "NotifyTarget"
+    collection = "notifyTargets"
+
+    def __init__(
+        self,
+        project: Project,
+        logical_id: str,
+        *,
+        sender_tools: Sequence[Any] | None = None,
+        admin_tools: Sequence[Any] | None = None,
+        description: str | None = None,
+    ) -> None:
+        where = f"NotifyTarget {logical_id}"
+        if description is not None and len(description) > 500:
+            raise ConstructError(f"{where}: description is at most 500 characters.")
+        senders, admins = _refs(sender_tools) or [], _refs(admin_tools) or []
+        for field_name, refs in (("sender_tools", senders), ("admin_tools", admins)):
+            if len(set(refs)) != len(refs) or len(refs) > 50:
+                raise ConstructError(f"{where}: {field_name} is a list of up to 50 project tools, each once.")
+        if not senders and not admins:
+            raise ConstructError(
+                f"{where} needs sender_tools, the project tools that send to it, and admin_tools, the ones that set its address."
+            )
+        super().__init__(project, logical_id)
+        self.sender_tools, self.admin_tools, self.description = senders, admins, description
+
+    def dependencies(self) -> list[str]:
+        return list(dict.fromkeys([*self.sender_tools, *self.admin_tools]))
+
+    def _body(self) -> dict[str, Any]:
+        return {"description": self.description, "senderTools": self.sender_tools, "adminTools": self.admin_tools}
+
+
+_METRIC_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,63}$")
+_DIMENSION_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,31}$")
+_DIMENSION_VALUE = re.compile(r"^[A-Za-z0-9_.:/-]{1,64}$")
+#: Dimensions the platform adds to every project metric itself.
+_RESERVED_DIMENSIONS = ("stage", "project", "company", "pool")
+_METRIC_UNITS = ("COUNT", "SECONDS", "MILLISECONDS", "BYTES", "PERCENT", "NONE")
+_COMPARISONS = {">": "GT", ">=": "GTE", "<": "LT", "<=": "LTE"}
+
+
+class Metric(Construct):
+    """A number the project's scripts send: ``metrics.count(name, dims?, n?)`` or ``metrics.gauge(name, value)``.
+
+    It is charted per company and project, and :class:`Alarm` watches it. Only declared names are kept: a script
+    that sends another name gets ``false`` and a note in its log. At most 50 per project.
+
+    Args:
+        name: What scripts call it (letters, digits and ``_``, at most 64). Default: the logical id.
+        unit: ``COUNT`` (default), ``SECONDS``, ``MILLISECONDS``, ``BYTES``, ``PERCENT`` or ``NONE``.
+        kind: ``COUNT`` (default) is added up; ``GAUGE`` is set to a value.
+        dimensions: Up to 3 names a script may split it by, such as ``["Lane"]``. Values are short codes.
+            Stage, Project, Company and Pool are added by the platform.
+    """
+
+    kind = "Metric"
+    collection = "metrics"
+
+    def __init__(
+        self,
+        project: Project,
+        logical_id: str,
+        *,
+        name: str | None = None,
+        unit: Literal["COUNT", "SECONDS", "MILLISECONDS", "BYTES", "PERCENT", "NONE"] | None = None,
+        kind: Literal["COUNT", "GAUGE"] | None = None,
+        dimensions: Sequence[str] | None = None,
+        description: str | None = None,
+    ) -> None:
+        where = f"Metric {logical_id}"
+        metric_name = name or logical_id
+        if not _METRIC_NAME.match(metric_name):
+            raise ConstructError(
+                f'{where}: the name "{metric_name}" must start with a letter and have only letters, digits and _ (at most 64).'
+            )
+        unit = unit.upper() if isinstance(unit, str) else unit  # type: ignore[assignment]
+        if unit is not None and unit not in _METRIC_UNITS:
+            raise ConstructError(f"{where}: unit is one of {', '.join(sorted(_METRIC_UNITS))}.")
+        kind = kind.upper() if isinstance(kind, str) else kind  # type: ignore[assignment]
+        if kind is not None and kind not in ("COUNT", "GAUGE"):
+            raise ConstructError(f"{where}: kind is COUNT (added up) or GAUGE (set to a value).")
+        dims = list(dimensions or [])
+        seen: set[str] = set()
+        for dim in dims:
+            if not isinstance(dim, str) or not _DIMENSION_NAME.match(dim):
+                raise ConstructError(
+                    f'{where}: the dimension "{dim}" must start with a letter and have only letters, digits and _ (at most 32).'
+                )
+            if dim.lower() in _RESERVED_DIMENSIONS:
+                raise ConstructError(f'{where}: the platform adds the dimension "{dim}" itself.')
+            if dim.lower() in seen:
+                raise ConstructError(f'{where} lists the dimension "{dim}" twice.')
+            seen.add(dim.lower())
+        if len(dims) > 3:
+            raise ConstructError(f"{where} has {len(dims)} dimensions; at most 3.")
+        super().__init__(project, logical_id)
+        self.name, self.unit, self.metric_kind = metric_name, unit, kind
+        self.dimensions, self.description = dims, description
+
+    def _body(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "unit": self.unit,
+            "kind": self.metric_kind,
+            "dimensions": self.dimensions,
+            "description": self.description,
+        }
+
+
+class Alarm(Construct):
+    """When one of the project's metrics needs a person.
+
+    The platform looks every minute, for each company the project is deployed to. The alarm is in ALARM while each
+    of the last ``periods`` whole periods breaches, OK otherwise; company admins see it on the Deployments page.
+    At most 50 per project.
+
+    Args:
+        metric: The :class:`Metric` it watches (or its name).
+        comparison: ``GT``, ``GTE``, ``LT`` or ``LTE`` (or ``>``, ``>=``, ``<``, ``<=``): how a period's value
+            compares with ``threshold`` when it breaches.
+        threshold: A number.
+        dimensions: Only these values, such as ``{"Lane": "long"}``; left out means all of them together.
+        statistic: ``SUM`` (default; a period with no data is 0) or ``MAX`` (no data never breaches).
+        periods: How many periods in a row must breach, 1 to 60. Default 1.
+        period_seconds: How long a period is, in whole minutes. Default 300. ``periods * period_seconds`` is at
+            most one day.
+    """
+
+    kind = "Alarm"
+    collection = "alarms"
+
+    def __init__(
+        self,
+        project: Project,
+        logical_id: str,
+        *,
+        metric: Metric | str,
+        comparison: str,
+        threshold: float,
+        dimensions: Mapping[str, str] | None = None,
+        statistic: Literal["SUM", "MAX"] | None = None,
+        periods: int | None = None,
+        period_seconds: int | None = None,
+        description: str | None = None,
+    ) -> None:
+        where = f"Alarm {logical_id}"
+        if not metric:
+            raise ConstructError(f"{where} needs metric, the project metric it watches.")
+        if not isinstance(metric, (Metric, str)):
+            raise ConstructError(f"{where}: metric is a Metric or its name.")
+        cmp = _COMPARISONS.get(str(comparison).strip(), str(comparison).strip().upper())
+        if cmp not in ("GT", "GTE", "LT", "LTE"):
+            raise ConstructError(f"{where}: comparison is GT, GTE, LT or LTE.")
+        if isinstance(threshold, bool) or not isinstance(threshold, (int, float)) or threshold != threshold \
+                or threshold in (float("inf"), float("-inf")):
+            raise ConstructError(f"{where} needs threshold, a number.")
+        stat = statistic.upper() if isinstance(statistic, str) else statistic
+        if stat is not None and stat not in ("SUM", "MAX"):
+            raise ConstructError(f"{where}: statistic is SUM or MAX.")
+        dims = dict(dimensions or {})
+        for dim, value in dims.items():
+            if not isinstance(value, str) or not _DIMENSION_VALUE.match(value.strip()):
+                raise ConstructError(
+                    f"{where}: the value of {dim} must be a short code (letters, digits, _ - . : /, at most 64)."
+                )
+        if isinstance(metric, Metric):
+            for dim in dims:
+                if dim not in metric.dimensions:
+                    raise ConstructError(f'{where}: the metric "{metric.name}" has no dimension "{dim}".')
+        _whole(where, "periods", periods, 1, 60)
+        _whole(where, "period_seconds", period_seconds, 60, 86400)
+        if period_seconds is not None and period_seconds % 60:
+            raise ConstructError(f"{where}: period_seconds is whole minutes (a multiple of 60).")
+        window = (periods or 1) * (period_seconds or 300)
+        if window > 86400:
+            raise ConstructError(f"{where} looks {window} seconds back; at most 86400 (one day).")
+        super().__init__(project, logical_id)
+        self.metric, self.comparison, self.threshold = metric, cmp, threshold
+        self.dimensions, self.statistic = {k: v.strip() for k, v in dims.items()}, stat
+        self.periods, self.period_seconds, self.description = periods, period_seconds, description
+
+    def dependencies(self) -> list[str]:
+        return [self.metric.logical_id] if isinstance(self.metric, Metric) else []
+
+    def _body(self) -> dict[str, Any]:
+        return {
+            "metric": self.metric.name if isinstance(self.metric, Metric) else self.metric,
+            "dimensions": self.dimensions,
+            "statistic": self.statistic,
+            "threshold": self.threshold,
+            "comparison": self.comparison,
+            "periods": self.periods,
+            "periodSeconds": self.period_seconds,
+            "description": self.description,
+        }
+
+
+#: What a deploy does to a column of a content row that is already there.
+ContentPolicy = Literal["OFFER", "UPDATE_UNLESS_EDITED", "REPLACE", "ADD"]
+_CONTENT_POLICIES = ("OFFER", "UPDATE_UNLESS_EDITED", "REPLACE", "ADD")
+
+
+class Content(Construct):
+    """Rows the project ships into one of its tables, such as prompts or rules the tenant may edit.
+
+    A deploy adds a row once, never deletes one, and never brings back one the tenant deleted.
+
+    Args:
+        key: The ``SHORT_TEXT`` column that names each row for good, like a prompt's key.
+        source: A JSON file with the list of rows, relative to the project folder. Use it for text that
+            contains ``{{...}}``.
+        rows: The rows, instead of ``source``.
+        policy: For every column without its own policy. ``OFFER`` (default): the tenant accepts, declines or
+            merges each new version. ``UPDATE_UNLESS_EDITED``: follows the project until the tenant edits it.
+            ``REPLACE``: always the project's value. ``ADD``: set when the row is added, then never touched.
+        columns: A column's own policy, where it differs.
+    """
+
+    kind = "Content"
+    collection = "content"
+
+    def __init__(
+        self,
+        project: Project,
+        logical_id: str,
+        *,
+        table: Any,
+        key: str,
+        source: str | None = None,
+        rows: Sequence[Mapping[str, Any]] | None = None,
+        policy: ContentPolicy | None = None,
+        columns: Mapping[str, ContentPolicy] | None = None,
+    ) -> None:
+        if not table:
+            raise ConstructError(f"Content {logical_id} needs a table.")
+        if not key:
+            raise ConstructError(f"Content {logical_id} needs key, the column that names each row.")
+        if (source is None) == (rows is None):
+            raise ConstructError(f"Content {logical_id}: give exactly one of source= or rows=.")
+        for p in (policy, *(columns or {}).values()):
+            if p is not None and p not in _CONTENT_POLICIES:
+                raise ConstructError(f"Content {logical_id}: {p!r} is not a policy. Use {', '.join(_CONTENT_POLICIES)}.")
+        if key in (columns or {}):
+            raise ConstructError(f"Content {logical_id}: the key column {key!r} never changes, so it takes no policy.")
+        super().__init__(project, logical_id)
+        self.table, self.key = table, key
+        self.source, self.rows = source, None if rows is None else [dict(r) for r in rows]
+        self.policy, self.columns = policy, dict(columns or {})
+
+    def dependencies(self) -> list[str]:
+        return [str(_ref(self.table))]
+
+    def _body(self) -> dict[str, Any]:
+        return {
+            "table": _ref(self.table),
+            "key": self.key,
+            "policy": self.policy,
+            "columns": self.columns,
+            "source": self.source,
+            "rows": self.rows,
         }
 
 
@@ -1279,6 +2495,13 @@ class Role(Construct):
     ``permissions`` is shorthand for table policies: ``<table>_READ`` (every row, read-only) or
     ``<table>_WRITE`` (every row, writable), where ``<table>`` is a table in this project, or ``TABLE``
     for all of them. Anything else is refused at build. For finer access use :class:`RowLevelSecurity`.
+
+    ``members`` gives the role to the people in a project table, such as a team list:
+    ``{"table": team, "emailColumn": "email", "where": [{"column": "role", "equals": "reviewer"}]}``. Every condition
+    must hold; ``contains`` looks in text that holds a JSON list. Give that table ``role_only=True``.
+
+    ``assignments`` gives the role to ``company_role("name")``, ``group("name")``, ``member("{{ownerEmail}}")``
+    or ``company()`` (everyone in the company).
     """
 
     kind = "Role"
@@ -1286,19 +2509,53 @@ class Role(Construct):
     section = "permissions"
 
     def __init__(
-        self, project: Project, logical_id: str, *, permissions: Sequence[str] = (), name: str | None = None
+        self,
+        project: Project,
+        logical_id: str,
+        *,
+        permissions: Sequence[str] = (),
+        name: str | None = None,
+        members: Mapping[str, Any] | None = None,
+        description: str | None = None,
+        assignments: Sequence[_Principal] | None = None,
     ) -> None:
+        if members is not None and not (members.get("table") and members.get("emailColumn") and members.get("where")):
+            raise ConstructError(f"Role {logical_id}: members need table, emailColumn and where.")
+        for a in assignments or []:
+            if not isinstance(a, _Principal):
+                raise ConstructError(
+                    f"Role {logical_id}: each assignment is company_role(...), group(...), member(...) or company()."
+                )
         super().__init__(project, logical_id)
         self.name, self.permissions = name or logical_id, list(permissions)
+        self.description = description
+        self.assignments = list(assignments or [])
+        self.members = None if members is None else dict(members)
 
     def _body(self) -> dict[str, Any]:
-        return {"name": self.name, "permissions": self.permissions}
+        members = None if self.members is None else {**self.members, "table": _ref(self.members["table"])}
+        return {
+            "name": self.name,
+            "description": self.description,
+            "assignments": [a.to_manifest() for a in self.assignments],
+            "permissions": self.permissions,
+            "members": members,
+        }
+
+
+#: How each kind of principal is named, as the deploy API takes it.
+_PRINCIPAL_SHAPES = {"ROLE": ("ROLE", "name"), "GROUP": ("TEAM", "name"), "MEMBER": ("USER", "email"), "COMPANY": ("COMPANY", None)}
 
 
 @dataclass(frozen=True)
 class _Principal:
-    kind: Literal["ROLE", "GROUP", "MEMBER"]
-    ref: str
+    kind: Literal["ROLE", "GROUP", "MEMBER", "COMPANY"]
+    ref: str | None
+
+    def to_manifest(self) -> dict[str, Any]:
+        """The principal as the deploy API takes it: ``{type, name | email}``."""
+        ptype, key = _PRINCIPAL_SHAPES[self.kind]
+        return {"type": ptype} if key is None else {"type": ptype, key: self.ref}
 
 
 def company_role(name: str) -> _Principal:
@@ -1320,11 +2577,16 @@ def member(email_placeholder: str) -> _Principal:
     return _Principal("MEMBER", email_placeholder)
 
 
+def company() -> _Principal:
+    """Everyone in the company, as a :class:`Grant` principal or a :class:`Role` assignment."""
+    return _Principal("COMPANY", None)
+
+
 class Grant(Construct):
     """Give a company role, group or person access to one resource.
 
     Args:
-        principal: ``company_role("name")``, ``group("name")`` or ``member("{{ownerEmail}}")``.
+        principal: ``company_role("name")``, ``group("name")``, ``member("{{ownerEmail}}")`` or ``company()``.
         resource: The resource (a construct or its logical id).
         level: ``VIEW``, ``USE``, ``EDIT`` or ``ADMIN`` (narrowest to widest).
     """
@@ -1340,29 +2602,47 @@ class Grant(Construct):
                 f'a resource. Use company_role("{principal.logical_id}") for a company role with that name, or group(...).'
             )
         if not isinstance(principal, _Principal):
-            raise ConstructError(f"Grant {logical_id}: principal must be company_role(...), group(...) or member(...).")
+            raise ConstructError(
+                f"Grant {logical_id}: principal must be company_role(...), group(...), member(...) or company()."
+            )
         if level not in LEVELS:
             raise ConstructError(f"Grant {logical_id}: level must be one of {', '.join(LEVELS)}.")
         super().__init__(project, logical_id)
         self.principal = principal
         self.resource, self.level = resource, level
 
+    def dependencies(self) -> list[str]:
+        return [str(_ref(self.resource))]
+
     def _body(self) -> dict[str, Any]:
         return {
-            "principal": {"kind": self.principal.kind, "ref": self.principal.ref},
+            "principal": _drop_none({"kind": self.principal.kind, "ref": self.principal.ref}),
             "resource": _ref(self.resource),
             "level": self.level,
         }
 
 
+_VISIBILITIES = ("VISIBLE", "MASKED", "HIDDEN")
+_MASK_STRATEGIES = ("REDACT", "LAST_FOUR", "HASH")
+_COLUMN_RULE_KEYS = {"visibility": "visibility", "mask_strategy": "maskStrategy", "maskStrategy": "maskStrategy",
+                     "writable": "writable"}
+
+
 class RowLevelSecurity(Construct):
-    """Which rows of a table a role may read, write or delete.
+    """Which rows of a table a role may read, write or delete, and how it sees their columns.
 
     Args:
         table: The table.
         operations: ``READ``, ``WRITE`` and/or ``DELETE``.
         predicate: The row condition, for example ``{"column": "ownerId", "equals": "{{user.id}}"}``.
-        roles: The roles this rule applies to.
+        roles: The roles this rule applies to (at least one). A role has one rule per table.
+        hide: Columns the roles don't see.
+        mask: Columns the roles see masked, with how: ``{"ssn": "LAST_FOUR"}`` (``REDACT``, ``LAST_FOUR`` or ``HASH``).
+        read_only: Columns the roles see but may not change.
+        column_rules: Any column's rule in full: ``{"salary": {"visibility": "VISIBLE", "writable": True}}``
+            (``visibility`` is ``VISIBLE``, ``MASKED`` or ``HIDDEN``; ``mask_strategy`` and ``writable`` too).
+        write_predicate: Writes are held to rows that match this, instead of ``predicate`` (``writeCheck: CUSTOM``).
+            Needs ``WRITE`` or ``DELETE``.
     """
 
     kind = "RowLevelSecurity"
@@ -1379,19 +2659,96 @@ class RowLevelSecurity(Construct):
         predicate: Mapping[str, Any] | None = None,
         roles: Sequence[Any] | None = None,
         name: str | None = None,
+        hide: Sequence[str] | None = None,
+        mask: Mapping[str, str] | None = None,
+        read_only: Sequence[str] | None = None,
+        column_rules: Mapping[str, Mapping[str, Any]] | None = None,
+        write_predicate: Mapping[str, Any] | None = None,
     ) -> None:
-        super().__init__(project, logical_id)
-        self.table, self.operations = table, list(operations)
-        self.predicate, self.roles, self.name = dict(predicate) if predicate else None, roles, name or logical_id
+        table_ref = _ref(table)
+        where = f'Table {table_ref}: row-level security "{logical_id}"'
+        role_refs = _refs(roles) or []
+        if not role_refs:
+            raise ConstructError(f"{where} needs at least one role.")
+        ops = [str(o).strip().upper() for o in operations]
+        if write_predicate is not None and not {"WRITE", "DELETE"} & set(ops):
+            raise ConstructError(f"{where} has a write_predicate, so it needs WRITE or DELETE.")
+        for other in project.constructs:
+            if isinstance(other, RowLevelSecurity) and _ref(other.table) == table_ref:
+                twice = [r for r in role_refs if r in (_refs(other.roles) or [])]
+                if twice:
+                    raise ConstructError(
+                        f'Table {table_ref}: role "{twice[0]}" has two row-level security policies. Combine them into one.'
+                    )
+        rules: dict[str, dict[str, Any]] = {}
 
-    def _body(self) -> dict[str, Any]:
-        return {
-            "tableRef": _ref(self.table),
-            "name": self.name,
-            "operations": self.operations,
-            "predicate": self.predicate,
-            "roles": _refs(self.roles),
+        def rule(column: str, **settings: Any) -> None:
+            entry = rules.setdefault(column, {"columnName": column})
+            entry.update({k: v for k, v in settings.items() if v is not None})
+
+        for column in hide or []:
+            rule(column, visibility="HIDDEN")
+        for column, strategy in (mask or {}).items():
+            rule(column, visibility="MASKED", maskStrategy=str(strategy).strip().upper())
+        for column in read_only or []:
+            rule(column, writable=False)
+        for column, settings in (column_rules or {}).items():
+            unknown = sorted(str(k) for k in settings if k not in _COLUMN_RULE_KEYS)
+            if unknown:
+                raise ConstructError(f"{where}: column rule {column!r} has unknown settings {unknown}.")
+            given = {_COLUMN_RULE_KEYS[k]: v for k, v in settings.items()}
+            for key in ("visibility", "maskStrategy"):
+                if given.get(key) is not None:
+                    given[key] = str(given[key]).strip().upper()
+            rule(column, **given)
+        for column, entry in rules.items():
+            if entry.get("visibility") not in (None, *_VISIBILITIES):
+                raise ConstructError(f"{where}: column {column!r} visibility is one of {', '.join(_VISIBILITIES)}.")
+            if entry.get("maskStrategy") not in (None, *_MASK_STRATEGIES):
+                raise ConstructError(f"{where}: column {column!r} is masked with {', '.join(_MASK_STRATEGIES)}.")
+        super().__init__(project, logical_id)
+        self.table, self.operations = table, ops
+        self.predicate = None if predicate is None else dict(predicate)
+        self.roles, self.name = roles, name or logical_id
+        self.column_rules = list(rules.values())
+        self.write_predicate = None if write_predicate is None else dict(write_predicate)
+        if isinstance(table, Table):
+            self._check_columns(table)
+
+    def _check_columns(self, table: Table) -> None:
+        names = {c.name for c in table.columns} | _BUILT_IN_COLUMNS
+        for entry in self.column_rules:
+            if entry["columnName"] not in names:
+                raise ConstructError(
+                    f'Table {table.logical_id}: a row-level security column rule names "{entry["columnName"]}", '
+                    "which is not a column."
+                )
+
+    def dependencies(self) -> list[str]:
+        return [r for r in (_ref(self.table), *(_refs(self.roles) or [])) if r]
+
+    def to_manifest(self) -> dict[str, Any]:
+        table = self.project._constructs.get(str(_ref(self.table)))
+        if isinstance(table, Table):
+            self._check_columns(table)
+        out = {
+            "logicalId": self.logical_id,
+            **_drop_none(
+                {
+                    "tableRef": _ref(self.table),
+                    "name": self.name,
+                    "operations": self.operations,
+                    "roles": _refs(self.roles),
+                    "columnRules": self.column_rules,
+                }
+            ),
         }
+        # An empty filter is a setting too (every row), so these two are kept as given.
+        if self.predicate is not None:
+            out["predicate"] = self.predicate
+        if self.write_predicate is not None:
+            out["writePredicate"] = self.write_predicate
+        return out
 
 
 class ApiKeyScope(Construct):
@@ -1411,5 +2768,15 @@ class ApiKeyScope(Construct):
                 raise ConstructError(f"ApiKeyScope {logical_id}: level must be one of {', '.join(LEVELS)}.")
             self.grants.append({"resource": _ref(g["resource"]), "level": level})
 
+    def dependencies(self) -> list[str]:
+        return [g["resource"] for g in self.grants]
+
     def _body(self) -> dict[str, Any]:
         return {"name": self.name, "grants": self.grants}
+
+
+#: The kinds the deploy orders by ``resourceDependencies``; it applies the others itself, in its own order.
+_ORDERED_KINDS: tuple[type[Construct], ...] = (
+    Table, Type, Tool, Agent, Manager, ScheduledEvent, Webhook, McpServer, ExternalConnector, App, PhoneNumber,
+    WorkQueue, SecretRef,
+)

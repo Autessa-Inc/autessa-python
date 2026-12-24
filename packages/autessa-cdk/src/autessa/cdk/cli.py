@@ -1,6 +1,6 @@
 # Copyright 2026 Autessa, Inc.
 # SPDX-License-Identifier: Apache-2.0
-"""``autessa-cdk``: build, diff, deploy, roll back, list, pull and publish Autessa projects.
+"""``autessa-cdk``: build, diff, deploy, roll back, remove, list, pull and publish Autessa projects.
 
 Run ``autessa-cdk --help`` or ``autessa-cdk <command> --help``.
 """
@@ -32,6 +32,7 @@ from .stages import Stage, StageError, load_stages
 from .build import (
     MANIFEST_INLINE_LIMIT,
     BuildError,
+    load_project,
     manifest_bytes,
     manifest_hash,
     resolve_variables,
@@ -357,6 +358,81 @@ def cmd_rollback(ctx: _Ctx) -> int:
     return worst
 
 
+def _format_removal(preview: Any, label: str) -> str:
+    lines = [f'Remove project "{preview.project}" from {label}:']
+    for step in preview.steps:
+        rows = f"  ({step.rows:,} rows)" if step.rows is not None else ""
+        mark = "  DELETES DATA" if step.destructive else ""
+        note = f"  {step.note}" if step.note else ""
+        lines.append(f"  {step.action or '':<8} {step.kind or '':<16} {step.logical_id or ''}{rows}{mark}{note}")
+    for w in preview.warnings or []:
+        lines.append(f"  warning: {w}")
+    if preview.deletes_data:
+        lines.append("This DELETES DATA: the tables above go with all their rows.")
+    if preview.needs_operator_approval:
+        lines.append("An Autessa operator approves this removal before it runs.")
+    return "\n".join(lines)
+
+
+def _typed_project_name(ctx: _Ctx, project: str, label: str) -> str | None:
+    if ctx.args.confirm is not None:
+        return ctx.args.confirm
+    if not sys.stdin.isatty():
+        ctx.warn(f"Not a terminal: pass --confirm {project} to remove it without a prompt.")
+        return None
+    try:
+        return input(f'Type the project name ("{project}") to remove it from {label}: ').strip()
+    except EOFError:
+        ctx.warn(f"No answer to read: pass --confirm {project} to remove it without a prompt.")
+        return None
+
+
+def cmd_remove(ctx: _Ctx) -> int:
+    args = ctx.args
+    project = args.project
+    if not project:
+        fragment, _ = load_project(ctx.root)
+        project = (fragment.get("metadata") or {}).get("name")
+        if not project:
+            raise BuildError("The project has no name. Pass --project.")
+    worst = EXIT_OK
+    for stage in _targets(ctx):
+        client = ctx.factory(stage)
+        preview = client.remove_preview(project, stage.name, revoke_deploy_keys=args.revoke_deploy_keys)
+        if args.json:
+            ctx.say(json.dumps(preview.model_dump(by_alias=True, exclude_none=True, mode="json"), indent=2))
+        else:
+            ctx.say(_format_removal(preview, stage.label))
+        if preview.nothing_to_remove:
+            ctx.say(f'Project "{project}" has nothing left in {stage.label}.')
+            continue
+        if args.preview:
+            continue
+        if not preview.fingerprint:
+            ctx.warn("The preview has no fingerprint, so nothing can be removed.")
+            return EXIT_ERROR
+        typed = _typed_project_name(ctx, project, stage.label)
+        if typed != project:
+            if typed is not None:
+                ctx.warn(f'That is not "{project}". Nothing removed.')
+            else:
+                ctx.say("Nothing removed.")
+            return EXIT_ERROR
+        started = client.remove(
+            project, stage.name, confirm=typed, fingerprint=preview.fingerprint, revoke_deploy_keys=args.revoke_deploy_keys
+        )
+        ctx.say(f"Removal {started.deployment_id} started for {stage.label}.")
+        if args.no_wait:
+            continue
+        done = client.wait_for_deployment(started.deployment_id or "", timeout=args.timeout)
+        if done.status == "SUCCEEDED":
+            ctx.say(f"Removal {done.deployment_id} SUCCEEDED.")
+        else:
+            ctx.warn(f"Removal {done.deployment_id} {done.status}: {done.error or 'no details'}")
+            worst = EXIT_FAILED
+    return worst
+
+
 def cmd_deployments(ctx: _Ctx) -> int:
     for stage in _targets(ctx):
         client = ctx.factory(stage)
@@ -538,6 +614,19 @@ def _parser() -> argparse.ArgumentParser:
     r.add_argument("--no-wait", action="store_true")
     r.add_argument("--timeout", type=float, default=1800.0)
     r.set_defaults(func=cmd_rollback)
+
+    rm = sub.add_parser("remove", help="Remove the whole project from a stage: deletes everything it deployed there, "
+                                       "tables with all their rows, after you type the project's name.")
+    common(rm)
+    rm.add_argument("--project", help="The project to remove (default: the project in --dir).")
+    rm.add_argument("--confirm", help="The project's name, for pipelines and scripts that can't answer the prompt.")
+    rm.add_argument("--preview", action="store_true", help="Only show what would be removed.")
+    rm.add_argument("--revoke-deploy-keys", action="store_true",
+                    help="Also revoke the deploy keys that deploy only this project.")
+    rm.add_argument("--json", action="store_true", help="Print the preview as JSON.")
+    rm.add_argument("--no-wait", action="store_true", help="Return once the removal has started.")
+    rm.add_argument("--timeout", type=float, default=1800.0, help="Seconds to wait (default 1800).")
+    rm.set_defaults(func=cmd_remove)
 
     ls = sub.add_parser("deployments", help="List past deployments.")
     common(ls)

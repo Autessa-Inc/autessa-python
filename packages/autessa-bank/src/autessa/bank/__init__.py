@@ -31,7 +31,7 @@ from ._models import (
 )
 from ._payments import AsyncPayments, Payments
 
-__version__ = "0.2.1"
+__version__ = "0.3.0"
 
 __all__ = [
     "Bank",

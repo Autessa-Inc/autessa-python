@@ -6,14 +6,28 @@ from pathlib import Path
 
 import pytest
 from autessa.cdk import (
+    Alarm,
     AppKey,
     AuthGate,
+    BuildError,
+    BucketFeed,
+    ChangeLog,
+    Check,
     Column,
     ConstructError,
+    Content,
+    LiveCount,
+    Metric,
+    NotifyTarget,
     Project,
+    Role,
     Table,
     Tool,
+    UpgradeStep,
+    UploadKeys,
+    UploadTable,
     VerifyField,
+    WorkQueue,
     before_deploy,
     charge_saved_method_tool,
     list_methods_tool,
@@ -53,6 +67,106 @@ def test_app_key_needs_all_its_bindings() -> None:
     for i, (field, empty) in enumerate([("secret_name", ""), ("allowed_hosts", []), ("bound_tools", []), ("scopes", [])]):
         with pytest.raises(ConstructError, match=field):
             AppKey(p, f"K{i}", **{**props, field: empty})
+
+
+def _library() -> tuple[Project, Table]:
+    p = Project("library")
+    return p, Table(p, "Prompts", columns=[Column("prompt_key", "SHORT_TEXT"), Column("body", "LONG_TEXT")])
+
+
+def test_work_queue_is_a_resource_a_tool_can_name(tmp_path: Path) -> None:
+    p, _ = _library()
+    queue = WorkQueue(p, "Reads", max_concurrency=5, stages=["read", "check"])
+    Tool(p, "Send", config={"toolConfig": {"toolType": "API_CALL", "config": {"queueId": queue.id_ref}}})
+    assert _manifest(p, tmp_path)["resources"]["workQueues"] == [
+        {"logicalId": "Reads", "name": "Reads", "maxConcurrency": 5, "stages": ["read", "check"]}]
+    with pytest.raises(ConstructError, match="1 or more"):
+        WorkQueue(p, "Zero", max_concurrency=0)
+
+
+def test_upgrade_steps_keep_their_order(tmp_path: Path) -> None:
+    p, table = _library()
+    tool = Tool(p, "Fill", config={"toolConfig": {"toolType": "API_CALL", "config": {}}})
+    WorkQueue(p, "Reads", pause_for_upgrades=True)
+    UpgradeStep(p, "ZFillFirst", tool=tool)
+    UpgradeStep(p, "AIndexNext", tool=tool, background=True, new_tenants=True)
+    resources = _manifest(p, tmp_path)["resources"]
+    assert resources["workQueues"][0]["pauseForUpgrades"] is True
+    assert resources["upgradeSteps"] == [
+        {"logicalId": "ZFillFirst", "tool": "Fill"},
+        {"logicalId": "AIndexNext", "tool": "Fill", "background": True, "newTenants": True}]
+    UpgradeStep(p, "Wrong", tool=table)
+    with pytest.raises(BuildError, match="not a project tool"):
+        _manifest(p, tmp_path)
+
+
+def test_large_tables_and_background_work(tmp_path: Path) -> None:
+    p, table = _library()
+    tool = Tool(p, "Take", config=_API)
+    queue = WorkQueue(p, "Intake", workers="INTAKE")
+    LiveCount(p, "Counts", table=table, columns=["prompt_key", {"column": "body", "only": []}])
+    ChangeLog(p, "History", table=table, columns=["body"])
+    BucketFeed(p, "Buckets", queue=queue, tool=tool, connection_tools=[tool], check_every_minutes=10)
+    Check(p, "Stuck", queue=queue, tool=tool, every_seconds=20)
+    UploadTable(p, "Files", table=table, queue=queue, tool=tool, upload_keys_only=True)
+    r = _manifest(p, tmp_path)["resources"]
+    assert r["workQueues"][0]["workers"] == "INTAKE"
+    assert r["liveCounts"] == [
+        {"logicalId": "Counts", "table": "Prompts", "columns": ["prompt_key", {"column": "body", "only": []}]}]
+    assert r["changeLogs"] == [{"logicalId": "History", "table": "Prompts", "columns": ["body"]}]
+    assert r["bucketFeeds"] == [
+        {"logicalId": "Buckets", "queue": "Intake", "tool": "Take", "connectionTools": ["Take"], "checkEveryMinutes": 10}]
+    assert r["checks"] == [{"logicalId": "Stuck", "queue": "Intake", "tool": "Take", "everySeconds": 20}]
+    assert r["uploadTables"] == [
+        {"logicalId": "Files", "table": "Prompts", "queue": "Intake", "tool": "Take", "uploadKeysOnly": True}]
+    with pytest.raises(ConstructError, match="15 to 86400"):
+        Check(p, "Fast", queue=queue, tool=tool, every_seconds=5)
+    with pytest.raises(ConstructError, match="both queue and tool"):
+        UploadTable(p, "Half", table=table, queue=queue)
+    with pytest.raises(ConstructError, match="sets nothing"):
+        UploadTable(p, "Nothing", table=table)
+    UploadTable(p, "Again", table=table, upload_keys_only=True)
+    Check(p, "Lost", queue=table, tool=tool, every_seconds=20)
+    with pytest.raises(BuildError, match="(?s)not a project work queue.*two upload tables"):
+        _manifest(p, tmp_path)
+
+
+def test_a_role_for_the_people_in_a_table(tmp_path: Path) -> None:
+    p = Project("team")
+    columns = [Column("email", "SHORT_TEXT"), Column("role", "SHORT_TEXT")]
+    members = {"emailColumn": "email", "where": [{"column": "role", "equals": "reviewer"}]}
+    Role(p, "Reviewer", members={"table": Table(p, "Team", columns=columns, role_only=True), **members})
+    permissions = _manifest(p, tmp_path)["permissions"]
+    assert permissions["roleOnlyTables"] == ["Team"]
+    assert permissions["roles"][0]["members"] == {"table": "Team", **members}
+    Role(p, "Open", members={"table": Table(p, "OpenTeam", columns=columns), **members})
+    with pytest.raises(BuildError, match="role_only=True"):
+        _manifest(p, tmp_path)
+
+
+def test_content_ships_its_file_by_hash(tmp_path: Path) -> None:
+    (tmp_path / "prompts.json").write_text('[{"prompt_key":"a","body":"Read {{page}}"}]', encoding="utf-8")
+    p, table = _library()
+    Content(p, "Library", table=table, key="prompt_key", source="prompts.json", columns={"body": "UPDATE_UNLESS_EDITED"})
+    m = _manifest(p, tmp_path)
+    assert m["resources"]["content"] == [{
+        "logicalId": "Library", "table": "Prompts", "key": "prompt_key", "columns": {"body": "UPDATE_UNLESS_EDITED"},
+        "source": {"path": "prompts.json", "hash": m["files"][0]["hash"]},
+    }]
+
+
+def test_content_takes_rows_and_refuses_what_a_deploy_would(tmp_path: Path) -> None:
+    p, table = _library()
+    Content(p, "Inline", table=table, key="prompt_key", rows=[{"prompt_key": "a", "body": "Hi"}], policy="ADD")
+    assert _manifest(p, tmp_path)["resources"]["content"][0]["rows"] == [{"prompt_key": "a", "body": "Hi"}]
+    bad: list[tuple[dict, str]] = [({}, "exactly one"), ({"rows": [], "policy": "FORCE"}, "OFFER"),
+                                   ({"rows": [], "columns": {"prompt_key": "ADD"}}, "never changes")]
+    for i, (props, message) in enumerate(bad):
+        with pytest.raises(ConstructError, match=message):
+            Content(p, f"C{i}", table=table, key="prompt_key", **props)
+    Content(p, "Ghosts", table="Ghost", key="prompt_key", rows=[])
+    with pytest.raises(BuildError, match="Ghost"):
+        _manifest(p, tmp_path)
 
 
 def test_app_key_scope_must_be_in_the_project(tmp_path: Path) -> None:
@@ -168,3 +282,157 @@ def test_the_app_kit_ships_beside_the_runner() -> None:
 
     kit = json.loads((Path(RUNNER).parent / "app-kit.json").read_text(encoding="utf-8"))
     assert "services/_poweruserClient.ts" in kit
+
+
+def test_app_updates_queues_and_required_steps(tmp_path: Path) -> None:
+    p, _ = _library()
+    tool = Tool(p, "Fill", config=_API)
+    WorkQueue(p, "Plain")
+    WorkQueue(p, "Fresh", stale_after_upgrade=True, refuse_while_update_required=False)
+    UpgradeStep(p, "Backfill", tool=tool, required=True)
+    UpgradeStep(p, "Optional", tool=tool)
+    r = _manifest(p, tmp_path)["resources"]
+    # Defaults write nothing, so a project that doesn't use these builds exactly as before.
+    assert r["workQueues"] == [
+        {"logicalId": "Plain", "name": "Plain"},
+        {"logicalId": "Fresh", "name": "Fresh", "staleAfterUpgrade": True, "refuseWhileUpdateRequired": False}]
+    assert r["upgradeSteps"] == [
+        {"logicalId": "Backfill", "tool": "Fill", "required": True}, {"logicalId": "Optional", "tool": "Fill"}]
+
+
+def _uploads() -> tuple[Project, Table]:
+    p = Project("uploads")
+    return p, Table(p, "Inbox", columns=[Column("title", "SHORT_TEXT")])
+
+
+def test_upload_keys_name_two_roles(tmp_path: Path) -> None:
+    p, table = _uploads()
+    admins = Role(p, "UploadAdmins", permissions=["INBOX_READ"])
+    keys = Role(p, "UploadKey", permissions=["INBOX_WRITE"])
+    UploadTable(p, "Files", table=table, upload_keys_only=True, upload_keys=UploadKeys(managed_by=admins, acts_as=keys))
+    assert _manifest(p, tmp_path)["resources"]["uploadTables"] == [{
+        "logicalId": "Files", "table": "Inbox", "uploadKeysOnly": True,
+        "uploadKeys": {"managedBy": "UploadAdmins", "actsAs": "UploadKey"}}]
+    with pytest.raises(ConstructError, match="upload_keys_only"):
+        UploadTable(p, "NoOnly", table=table, own_events=True, upload_keys={"managed_by": admins, "acts_as": keys})
+    with pytest.raises(ConstructError, match="two roles"):
+        UploadTable(p, "Same", table=table, upload_keys_only=True, upload_keys=UploadKeys(admins, "UploadAdmins"))
+    with pytest.raises(ConstructError, match="managed_by"):
+        UploadTable(p, "Half", table=table, upload_keys_only=True, upload_keys={"acts_as": keys})
+
+
+@pytest.mark.parametrize(
+    ("key_role", "why"),
+    [
+        ({"permissions": ["INBOX_WRITE", "OTHER_READ"]}, 'also has "OTHER_READ"'),
+        ({"permissions": ["TABLE_WRITE"]}, 'also has "TABLE_WRITE"'),
+        ({"permissions": []}, "no policy"),
+        ({"members": {"table": "Inbox", "emailColumn": "title", "where": [{"column": "title", "equals": "x"}]}},
+         "nobody may hold it"),
+        ({"tablePolicies": [{"table": "Other"}]}, 'reaches table "Other"'),
+        ({"tablePolicies": [{"table": "Inbox"}, {"table": "Inbox"}]}, "more than one policy"),
+    ],
+)
+def test_upload_key_role_must_only_write_its_table(tmp_path: Path, key_role: dict, why: str) -> None:
+    frag = {
+        "metadata": {"name": "uploads"},
+        "resources": {
+            "tables": [{"logicalId": "Inbox", "columns": [{"name": "title", "type": "SHORT_TEXT"}]},
+                       {"logicalId": "Other", "columns": [{"name": "title", "type": "SHORT_TEXT"}]}],
+            "uploadTables": [{"logicalId": "Files", "table": "Inbox", "uploadKeysOnly": True,
+                              "uploadKeys": {"managedBy": "Admins", "actsAs": "Keys"}}],
+        },
+        "permissions": {"roles": [{"logicalId": "Admins", "permissions": ["INBOX_READ"]},
+                                  {"logicalId": "Keys", **key_role}],
+                        "roleOnlyTables": ["Inbox"]},
+    }
+    with pytest.raises(BuildError, match=why):
+        build(tmp_path, skip_build=True, fragment=frag)
+
+
+def test_upload_keys_refuse_roles_outside_the_project_and_wide_row_rules(tmp_path: Path) -> None:
+    p, table = _uploads()
+    other = Table(p, "Other", columns=[Column("title", "SHORT_TEXT")])
+    keys = Role(p, "UploadKey")
+    from autessa.cdk import RowLevelSecurity
+
+    RowLevelSecurity(p, "KeysSeeOther", table=other, roles=[keys], predicate={"column": "title", "equals": "x"})
+    UploadTable(p, "Files", table=table, upload_keys_only=True, upload_keys=UploadKeys(managed_by="Ghost", acts_as=keys))
+    with pytest.raises(BuildError, match=r"(?s)managedBy names \"Ghost\".*rowLevelSecurity gives it table \"Other\""):
+        _manifest(p, tmp_path)
+
+
+def test_notify_targets_name_project_tools(tmp_path: Path) -> None:
+    p = Project("notify")
+    send = Tool(p, "SendUpdate", config=_API)
+    admin = Tool(p, "SetAddress", config=_API)
+    NotifyTarget(p, "StatusHook", description="Where status changes go.", sender_tools=[send], admin_tools=[admin])
+    assert _manifest(p, tmp_path)["resources"]["notifyTargets"] == [{
+        "logicalId": "StatusHook", "description": "Where status changes go.",
+        "senderTools": ["SendUpdate"], "adminTools": ["SetAddress"]}]
+    with pytest.raises(ConstructError, match="needs sender_tools"):
+        NotifyTarget(p, "Empty")
+    with pytest.raises(ConstructError, match="each once"):
+        NotifyTarget(p, "Twice", sender_tools=[send, "SendUpdate"])
+    with pytest.raises(ConstructError, match="500"):
+        NotifyTarget(p, "Long", sender_tools=[send], description="x" * 501)
+    NotifyTarget(p, "Lost", sender_tools=["Ghost"])
+    with pytest.raises(BuildError, match="Lost.senderTools points to 'Ghost', which is not a project tool"):
+        _manifest(p, tmp_path)
+
+
+def test_metrics_and_alarms(tmp_path: Path) -> None:
+    p = Project("metrics")
+    finished = Metric(p, "finished", name="RecordsFinished", dimensions=["Lane"], description="Records done.")
+    Metric(p, "busy", kind="gauge", unit="percent")
+    Alarm(p, "stalled", metric=finished, dimensions={"Lane": "long"}, comparison="<", threshold=1, periods=3,
+          period_seconds=600, description="Nothing finished for 30 minutes.")
+    Alarm(p, "full", metric="busy", comparison="GTE", threshold=95.5, statistic="MAX")
+    r = _manifest(p, tmp_path)["resources"]
+    assert r["metrics"] == [
+        {"logicalId": "finished", "name": "RecordsFinished", "dimensions": ["Lane"], "description": "Records done."},
+        {"logicalId": "busy", "name": "busy", "unit": "PERCENT", "kind": "GAUGE"}]
+    assert r["alarms"] == [
+        {"logicalId": "stalled", "metric": "RecordsFinished", "dimensions": {"Lane": "long"}, "threshold": 1,
+         "comparison": "LT", "periods": 3, "periodSeconds": 600, "description": "Nothing finished for 30 minutes."},
+        {"logicalId": "full", "metric": "busy", "statistic": "MAX", "threshold": 95.5, "comparison": "GTE"}]
+
+
+@pytest.mark.parametrize(
+    ("make", "why"),
+    [
+        (lambda p: Metric(p, "bad-name"), "must start with a letter"),
+        (lambda p: Metric(p, "m", unit="HOURS"), "unit is one of"),
+        (lambda p: Metric(p, "m", kind="SUM"), "COUNT .added up. or GAUGE"),
+        (lambda p: Metric(p, "m", dimensions=["Stage"]), "adds the dimension"),
+        (lambda p: Metric(p, "m", dimensions=["A", "a"]), "twice"),
+        (lambda p: Metric(p, "m", dimensions=["A", "B", "C", "D"]), "at most 3"),
+        (lambda p: Alarm(p, "a", metric="m", comparison="EQ", threshold=1), "GT, GTE, LT or LTE"),
+        (lambda p: Alarm(p, "a", metric="m", comparison="GT", threshold=True), "threshold, a number"),
+        (lambda p: Alarm(p, "a", metric="m", comparison="GT", threshold=1, statistic="AVG"), "SUM or MAX"),
+        (lambda p: Alarm(p, "a", metric="m", comparison="GT", threshold=1, periods=61), "periods"),
+        (lambda p: Alarm(p, "a", metric="m", comparison="GT", threshold=1, period_seconds=90), "whole minutes"),
+        (lambda p: Alarm(p, "a", metric="m", comparison="GT", threshold=1, periods=60, period_seconds=3600), "one day"),
+        (lambda p: Alarm(p, "a", metric="m", comparison="GT", threshold=1, dimensions={"Lane": "has space"}), "short code"),
+        (lambda p: Alarm(p, "a", metric=Metric(p, "m"), comparison="GT", threshold=1, dimensions={"Lane": "x"}),
+         "no dimension"),
+    ],
+)
+def test_metric_and_alarm_settings_are_checked(make, why: str) -> None:
+    with pytest.raises(ConstructError, match=why):
+        make(Project("bad"))
+
+
+def test_alarms_watch_declared_metrics(tmp_path: Path) -> None:
+    p = Project("metrics")
+    Metric(p, "done", dimensions=["Lane"])
+    Metric(p, "Done2", name="DONE")
+    Alarm(p, "ghost", metric="Missing", comparison="GT", threshold=0)
+    Alarm(p, "lane", metric="done", comparison="GT", threshold=0, dimensions={"Kind": "x"})
+    Alarm(p, "byId", metric="Done2", comparison="GT", threshold=0)
+    with pytest.raises(BuildError, match=r"(?s)Two metrics are named \"DONE\".*\"Missing\", which isn't one.*no dimension \"Kind\""):
+        _manifest(p, tmp_path)
+    q = Project("reserved")
+    Metric(q, "ProjectAlarmsInAlarm")
+    with pytest.raises(BuildError, match="keeps for its own metrics"):
+        _manifest(q, tmp_path)

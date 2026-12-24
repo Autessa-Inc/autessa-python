@@ -37,6 +37,8 @@ __all__ = [
     "DeploySource",
     "ListingRelease",
     "PublishResponse",
+    "RemovePreview",
+    "RemovalStep",
     "RELEASES",
     "check_publish_options",
 ]
@@ -218,6 +220,39 @@ class PublishResponse(BaseModel):
     review_status: str | None = Field(None, alias="reviewStatus")
     deployment_id: str | None = Field(None, alias="deploymentId")
     resource_count: int | None = Field(None, alias="resourceCount")
+    warnings: list[str] | None = None
+
+
+class RemovalStep(BaseModel):
+    """One step of removing a project, in the order it runs."""
+
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    kind: str | None = None
+    logical_id: str | None = Field(None, alias="logicalId")
+    #: ``REMOVE`` deletes it (a deploy key: revokes it); ``RELEASE`` leaves it in the tenant and stops tracking it;
+    #: ``FORGET`` stops tracking what is already gone or is the company's; ``KEEP`` changes nothing.
+    action: str | None = None
+    #: Rows in a table, items on a queue, or project rows; None when not counted.
+    rows: int | None = None
+    note: str | None = None
+    #: Deletes data people may have written.
+    destructive: bool = False
+
+
+class RemovePreview(BaseModel):
+    """What ``POST /clients/deploy/remove/preview`` returns: what removing a whole project from a stage would do."""
+
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    project: str | None = None
+    stage: str | None = None
+    #: Send it with the removal: it covers exactly these steps.
+    fingerprint: str | None = None
+    steps: list[RemovalStep] = Field(default_factory=list)
+    #: The project has nothing left in the stage: a removal changes nothing.
+    nothing_to_remove: bool = Field(False, alias="nothingToRemove")
+    deletes_data: bool = Field(False, alias="deletesData")
+    #: An Autessa operator approves this fingerprint before the removal runs.
+    needs_operator_approval: bool = Field(False, alias="needsOperatorApproval")
     warnings: list[str] | None = None
 
 
@@ -452,6 +487,39 @@ class DeployClient(SyncFeature):
             body["toDeploymentId"] = to_deployment_id
         return DeployApplyResponse.model_validate(
             self._request("POST", "/clients/deploy/rollback", json=body, headers=deploy_source_headers(self.source))
+        )
+
+    def remove_preview(self, project: str, stage: str, *, revoke_deploy_keys: bool = False) -> RemovePreview:
+        """What removing the whole ``project`` from ``stage`` would delete or release, with table row counts.
+        Needs scope DEPLOY_DIFF or DEPLOY_APPLY.
+
+        ``revoke_deploy_keys`` also revokes the company's deploy keys that deploy only this project. Pass the
+        returned ``fingerprint`` to :meth:`remove`.
+        """
+        body: dict[str, Any] = {"project": project, "stage": stage}
+        if revoke_deploy_keys:
+            body["revokeDeployKeys"] = True
+        return RemovePreview.model_validate(self._request("POST", "/clients/deploy/remove/preview", json=body))
+
+    def remove(
+        self, project: str, stage: str, *, confirm: str, fingerprint: str, revoke_deploy_keys: bool = False
+    ) -> DeployApplyResponse:
+        """Remove the whole ``project`` from ``stage``, exactly as :meth:`remove_preview` showed. Needs scope DEPLOY_APPLY.
+
+        Deletes everything the project's deploy state records in the stage, tables with all their rows, and
+        releases what it adopted. ``confirm`` is the project's name typed again; ``fingerprint`` is the preview's,
+        and a removal that would do anything else is refused. Poll the returned deployment like a deploy
+        (:meth:`wait_for_deployment`). Running it again finishes a removal that stopped part-way.
+        """
+        if not fingerprint:
+            raise ValueError("A removal needs the fingerprint of its preview: call remove_preview first.")
+        if confirm != project:
+            raise ValueError(f'confirm must be the project\'s name, "{project}", exactly.')
+        body: dict[str, Any] = {"project": project, "stage": stage, "confirm": confirm, "fingerprint": fingerprint}
+        if revoke_deploy_keys:
+            body["revokeDeployKeys"] = True
+        return DeployApplyResponse.model_validate(
+            self._request("POST", "/clients/deploy/remove", json=body, headers=deploy_source_headers(self.source))
         )
 
     def publish(

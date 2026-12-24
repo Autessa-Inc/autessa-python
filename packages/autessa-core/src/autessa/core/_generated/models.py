@@ -3236,17 +3236,11 @@ class ToolConfig(BaseModel):
             "SPREADSHEET_SCRUB",
             "DOCUMENT_CACHE_LOOKUP",
             "DOCUMENT_CACHE_STORE",
-            "FIRSTPASS_REVIEW_SESSION",
-            "FIRSTPASS_BULK_DOC_OP",
-            "FIRSTPASS_AUDIT_QUERY",
-            "FIRSTPASS_VIDEO_TRACK",
-            "FIRSTPASS_PURGE_DERIVED",
             "PLATE_REVIEW",
             "DOCUMENT_STITCH",
             "DOCUMENT_CONCAT",
             "TOOL_PIPELINE",
             "DOCUMENT_BULK_INTAKE",
-            "PACKAGE_EXPORT",
             "NANO_BANANA_IMAGE_GEN",
             "AUDIO_TRANSCRIBE",
             "AUDIO_DETECT_SENSITIVE",
@@ -3259,15 +3253,9 @@ class ToolConfig(BaseModel):
             "AUDIO_REDACTION_BUCKET_ACCESS",
             "AUDIO_REDACTION_RETRY_FAILED",
             "AUDIO_REDACTION_DELETE_ITEM",
-            "RECORDS_CLASSIFIER_GET_SETTINGS",
-            "RECORDS_CLASSIFIER_SAVE_DISPOSITION",
-            "RECORDS_CLASSIFIER_DELETE_DISPOSITION",
-            "RECORDS_CLASSIFIER_SAVE_RECORD_CATEGORY",
-            "RECORDS_CLASSIFIER_DELETE_RECORD_CATEGORY",
-            "RECORDS_CLASSIFIER_SET_RULE",
-            "RECORDS_CLASSIFIER_SET_OPTIONS",
             "MODEL_INFERENCE",
         ]
+        | str
         | None
     ) = Field(None, alias="toolType")
 
@@ -3917,6 +3905,39 @@ class ManifestV2Resource(BaseModel):
     """
 
 
+class WhereItem(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    column: str
+    equals: str | None = None
+    """
+    The column's value as text.
+    """
+    contains: str | None = None
+    """
+    The column is text that holds a JSON list with this in it.
+    """
+
+
+class Members(BaseModel):
+    """
+    Who holds the role, from a project table such as a team list: the people whose account email is in emailColumn of a row that meets all of where. The table must be in roleOnlyTables.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    table: constr(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,99}$")
+    """
+    Stable id of a construct, unique in the project. Deploys match resources on it.
+    """
+    email_column: str = Field(..., alias="emailColumn")
+    where: list[WhereItem] = Field(..., max_length=10, min_length=1)
+
+
 class ManifestV2RowLevelSecurity(BaseModel):
     """
     A table policy written per table; added to the named project role.
@@ -4010,7 +4031,7 @@ class ManifestV2TablePolicy(BaseModel):
     write_predicate: Any | None = Field(None, alias="writePredicate")
 
 
-class Source(BaseModel):
+class Source1(BaseModel):
     """
     AutessaScript source by content hash (tools/x.as); inlined as the script at deploy.
     """
@@ -4035,7 +4056,7 @@ class ManifestV2Tool(ManifestV2Resource):
     """
     The tool (name, description, toolConfig {toolType, config}, arguments). Omit toolConfig.config.script when source is given.
     """
-    source: Source | None = None
+    source: Source1 | None = None
     """
     AutessaScript source by content hash (tools/x.as); inlined as the script at deploy.
     """
@@ -4044,7 +4065,7 @@ class ManifestV2Tool(ManifestV2Resource):
     )
 
 
-class Source1(BaseModel):
+class Source2(BaseModel):
     """
     The .as source by content hash (or its project path, which `build` turns into {path, hash}).
     """
@@ -4080,7 +4101,7 @@ class ManifestV2Type(BaseModel):
     Library name; default the logicalId.
     """
     description: str | None = None
-    source: str | Source1 | None = None
+    source: str | Source2 | None = None
     """
     The .as source by content hash (or its project path, which `build` turns into {path, hash}).
     """
@@ -8445,6 +8466,321 @@ class FilesResponseDraft(BaseModel):
     session_token: str | None = Field(None, alias="sessionToken")
 
 
+class UploadKeys(BaseModel):
+    """
+    Upload keys: the company's keys for sending files into this table alone, made, rotated and revoked from the project's apps. Needs uploadKeysOnly.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    managed_by: constr(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,99}$") = Field(
+        ..., alias="managedBy"
+    )
+    """
+    The project role whose people may make upload keys.
+    """
+    acts_as: constr(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,99}$") = Field(
+        ..., alias="actsAs"
+    )
+    """
+    The project role the keys act under: one write policy on this table, nothing else, and nobody assigned to it.
+    """
+
+
+class ManifestV2UploadTable(BaseModel):
+    """
+    A project table files are uploaded into.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    logical_id: constr(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,99}$") = Field(
+        ..., alias="logicalId"
+    )
+    """
+    Stable id of a construct, unique in the project. Deploys match resources on it.
+    """
+    table: constr(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,99}$")
+    """
+    Stable id of a construct, unique in the project. Deploys match resources on it.
+    """
+    queue: constr(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,99}$") | None = None
+    """
+    With tool: an upload's rows go here in the transaction that adds them.
+    """
+    tool: constr(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,99}$") | None = None
+    """
+    Gets event UPLOADED and rowIds.
+    """
+    priority: conint(ge=0, le=1000) | None = None
+    max_attempts: conint(ge=1, le=100) | None = Field(None, alias="maxAttempts")
+    timeout_seconds: conint(ge=1, le=43200) | None = Field(None, alias="timeoutSeconds")
+    upload_keys_only: bool | None = Field(None, alias="uploadKeysOnly")
+    """
+    A key for this table alone may upload files and nothing else.
+    """
+    own_events: bool | None = Field(None, alias="ownEvents")
+    """
+    Its events use the lane for busy tables. Needs bulk processing.
+    """
+    upload_keys: UploadKeys | None = Field(None, alias="uploadKeys")
+    """
+    Upload keys: the company's keys for sending files into this table alone, made, rotated and revoked from the project's apps. Needs uploadKeysOnly.
+    """
+
+
+class ManifestV2Check(BaseModel):
+    """
+    A tool the platform runs again and again, to find and fix what got stuck. Never two runs at once; after failures it runs less often.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    logical_id: constr(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,99}$") = Field(
+        ..., alias="logicalId"
+    )
+    """
+    Stable id of a construct, unique in the project. Deploys match resources on it.
+    """
+    queue: constr(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,99}$")
+    """
+    Best one of its own, so other work can't hold it up.
+    """
+    tool: constr(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,99}$")
+    """
+    Gets event CHECK and the check's name.
+    """
+    every_seconds: conint(ge=15, le=86400) = Field(..., alias="everySeconds")
+    timeout_seconds: conint(ge=1, le=43200) | None = Field(None, alias="timeoutSeconds")
+
+
+class ManifestV2BucketFeed(BaseModel):
+    """
+    What to do with files that arrive in a bucket the company connects. Each new file is put on queue once and handled by tool. The company adds the buckets in the tenant, through a script of one of connectionTools; a deploy never changes them.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    logical_id: constr(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,99}$") = Field(
+        ..., alias="logicalId"
+    )
+    """
+    Stable id of a construct, unique in the project. Deploys match resources on it.
+    """
+    queue: constr(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,99}$")
+    """
+    Stable id of a construct, unique in the project. Deploys match resources on it.
+    """
+    tool: constr(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,99}$")
+    """
+    Stable id of a construct, unique in the project. Deploys match resources on it.
+    """
+    stage: str | None = None
+    """
+    The queue stage its items get.
+    """
+    file_tools: list[constr(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,99}$")] | None = Field(
+        None, alias="fileTools", max_length=50
+    )
+    """
+    Tools whose scripts may read, tag and write files. The handling tool always may.
+    """
+    connection_tools: list[constr(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,99}$")] | None = (
+        Field(None, alias="connectionTools", max_length=50)
+    )
+    """
+    Tools whose scripts may add, change, test and stop connections.
+    """
+    check_every_minutes: conint(ge=1, le=1440) | None = Field(
+        None, alias="checkEveryMinutes"
+    )
+    """
+    How often a watched bucket is checked. Default 5.
+    """
+    full_check_every_hours: conint(ge=1, le=720) | None = Field(
+        None, alias="fullCheckEveryHours"
+    )
+    """
+    How often all of a watched bucket is read again, for replaced files and names that sort before the newest. Default 24.
+    """
+    max_attempts: conint(ge=1, le=100) | None = Field(None, alias="maxAttempts")
+    timeout_seconds: conint(ge=1, le=43200) | None = Field(None, alias="timeoutSeconds")
+
+
+class ManifestV2ChangeLog(BaseModel):
+    """
+    Keeps every change to these columns of a project table: the old and new value, who and when, written together with the change. Entries can't be edited or deleted, and they are sealed so that tampering shows. A masked column's changes are kept without its value. One per table.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    logical_id: constr(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,99}$") = Field(
+        ..., alias="logicalId"
+    )
+    """
+    Stable id of a construct, unique in the project. Deploys match resources on it.
+    """
+    table: constr(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,99}$")
+    """
+    Stable id of a construct, unique in the project. Deploys match resources on it.
+    """
+    columns: list[str] = Field(..., max_length=200, min_length=1)
+
+
+class Columns(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    column: str
+    only: list[str]
+    """
+    Text columns, LONG_TEXT too. Tell apart only not set, empty and these values; [] is set or not.
+    """
+
+
+class ManifestV2LiveCount(BaseModel):
+    """
+    A count of a project table's rows by some of its columns, kept current as rows change. The table's aggregate calls that only count by and filter on these columns answer from it, for anyone who may see every row. At most 10 per table.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    logical_id: constr(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,99}$") = Field(
+        ..., alias="logicalId"
+    )
+    """
+    Stable id of a construct, unique in the project. Deploys match resources on it.
+    """
+    table: constr(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,99}$")
+    """
+    Stable id of a construct, unique in the project. Deploys match resources on it.
+    """
+    columns: list[str | Columns] = Field(..., max_length=12, min_length=1)
+    """
+    SHORT_TEXT, SINGLE_SELECT, INTEGER, BOOLEAN or reference columns. First the one most questions name one value of. Leave out columns with a value per row, or list them with only.
+    """
+
+
+class ManifestV2Metric(BaseModel):
+    """
+    A number the project's scripts send with metrics.count (COUNT) or metrics.gauge (GAUGE). Charted per company and project; only declared names are kept.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    logical_id: constr(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,99}$") = Field(
+        ..., alias="logicalId"
+    )
+    """
+    Stable id of a construct, unique in the project. Deploys match resources on it.
+    """
+    name: constr(pattern=r"^[A-Za-z][A-Za-z0-9_]{0,63}$") | None = None
+    """
+    What scripts call it. Default: the logicalId.
+    """
+    unit: (
+        Literal["COUNT", "SECONDS", "MILLISECONDS", "BYTES", "PERCENT", "NONE"] | None
+    ) = None
+    kind: Literal["COUNT", "GAUGE"] | None = None
+    """
+    COUNT is added up; GAUGE is set to a value (last in the minute wins).
+    """
+    dimensions: list[constr(pattern=r"^[A-Za-z][A-Za-z0-9_]{0,31}$")] | None = Field(
+        None, max_length=3
+    )
+    """
+    Names a script may split it by. Values are short codes; a run may use at most 25 values of each.
+    """
+    description: str | None = None
+
+
+class ManifestV2Alarm(BaseModel):
+    """
+    When a project metric needs a person. ALARM while each of the last periods whole periods breaches; the state shows on the Deployments page.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    logical_id: constr(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,99}$") = Field(
+        ..., alias="logicalId"
+    )
+    """
+    Stable id of a construct, unique in the project. Deploys match resources on it.
+    """
+    metric: str
+    """
+    A project metric's name or logicalId.
+    """
+    dimensions: dict[str, str] | None = None
+    """
+    Only these values; absent = all together.
+    """
+    statistic: Literal["SUM", "MAX"] | None = None
+    """
+    SUM: no data is 0. MAX: no data never breaches.
+    """
+    threshold: float
+    comparison: Literal["GT", "GTE", "LT", "LTE"]
+    periods: conint(ge=1, le=60) | None = None
+    period_seconds: conint(ge=60, le=86400, multiple_of=60) | None = Field(
+        None, alias="periodSeconds"
+    )
+    """
+    periods x periodSeconds is at most one day.
+    """
+    description: str | None = None
+
+
+class ManifestV2NotifyTarget(BaseModel):
+    """
+    A named place the project's scripts send notices to (an outbound webhook, signed, retried with backoff). The company sets its https address in the tenant, through a script of one of adminTools; a deploy never sets or reads it.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    logical_id: constr(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,99}$") = Field(
+        ..., alias="logicalId"
+    )
+    """
+    Stable id of a construct, unique in the project. Deploys match resources on it.
+    """
+    description: constr(max_length=500) | None = None
+    """
+    What it is for, shown to whoever sets the address.
+    """
+    sender_tools: list[constr(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,99}$")] | None = (
+        Field(None, alias="senderTools", max_length=50)
+    )
+    """
+    Tools whose scripts may send to it (notify.send).
+    """
+    admin_tools: list[constr(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,99}$")] | None = Field(
+        None, alias="adminTools", max_length=50
+    )
+    """
+    Tools whose scripts may set, clear and re-key its address (notify.setUrl). They may send too.
+    """
+
+
 class ClientsPipelinesPipelineIdWebhookGithubPostRequest(BaseModel):
     model_config = ConfigDict(
         extra="allow",
@@ -11666,6 +12002,150 @@ class ManifestV2AppKey(BaseModel):
     rotation: str | None = None
 
 
+class ManifestV2WorkQueue(BaseModel):
+    """
+    A work queue. Tools and apps name it with {{ref:<logicalId>}}.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    logical_id: constr(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,99}$") = Field(
+        ..., alias="logicalId"
+    )
+    """
+    Stable id of a construct, unique in the project. Deploys match resources on it.
+    """
+    name: constr(max_length=100) | None = None
+    description: str | None = None
+    runtime: Literal["WORKER", "LAMBDA"] | None = None
+    """
+    WORKER (default) for long work; LAMBDA for short work. Can't change later.
+    """
+    max_concurrency: conint(ge=1) | None = Field(None, alias="maxConcurrency")
+    """
+    Items at once to start with; absent = no limit. Once changed in the tenant, the tenant's value stays.
+    """
+    max_attempts: conint(ge=1) | None = Field(None, alias="maxAttempts")
+    timeout_seconds: conint(ge=1) | None = Field(None, alias="timeoutSeconds")
+    """
+    Time limit for each try of an item.
+    """
+    stages: list[str] | None = None
+    """
+    Stage names; an earlier stage's items run first.
+    """
+    pause_for_upgrades: bool | None = Field(None, alias="pauseForUpgrades")
+    """
+    Hold the queue while a deploy changes the project and until its upgrade steps are done.
+    """
+    stale_after_upgrade: bool | None = Field(None, alias="staleAfterUpgrade")
+    """
+    true: an item queued before a deploy that changed an agent or tool it names (or before a release marked breaksQueuedWork) completes without running, with result {skipped: STALE_AFTER_UPGRADE}; the project re-issues it.
+    """
+    refuse_while_update_required: bool | None = Field(
+        None, alias="refuseWhileUpdateRequired"
+    )
+    """
+    Default true: while the project has a required update or upgrade step pending, new work is refused (HTTP 409, code APP_UPDATE_REQUIRED). Work queued by running items still goes on.
+    """
+    workers: Literal["STANDARD", "INTAKE", "MODEL_CALLS"] | None = None
+    """
+    Which workers take its items: INTAKE only takes new files in; MODEL_CALLS is for items that are one AI model call each. Both need bulk processing. Absent leaves it as it is in the tenant.
+    """
+
+
+class ManifestV2UpgradeStep(BaseModel):
+    """
+    A change to a tenant's existing data that runs once per tenant. The tool gets {stepId, cursor} and answers {done, cursor, processed, total}, one page per call. A page must be safe to repeat.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    logical_id: constr(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,99}$") = Field(
+        ..., alias="logicalId"
+    )
+    """
+    Stable id of a construct, unique in the project. Deploys match resources on it.
+    """
+    description: str | None = None
+    tool: constr(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,99}$")
+    """
+    Stable id of a construct, unique in the project. Deploys match resources on it.
+    """
+    background: bool | None = None
+    """
+    true: queues marked pauseForUpgrades don't wait for it.
+    """
+    new_tenants: bool | None = Field(None, alias="newTenants")
+    """
+    true: also runs where the project is deployed for the first time.
+    """
+    required: bool | None = None
+    """
+    true: the project's queues take no new work until it is done. A failed one shows in the app's update status; a company admin's Update click tries it again.
+    """
+
+
+class Source(BaseModel):
+    """
+    Instead of rows: a JSON file with the list of rows.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    path: str | None = None
+    hash: constr(pattern=r"^(sha256:)?[0-9a-f]{64}$")
+    """
+    Content hash, written sha256:<hex> (bare hex is accepted too).
+    """
+
+
+class ManifestV2Content(BaseModel):
+    """
+    Rows the project ships into one of its tables. Rows are added once, never deleted, and never added again after the tenant deletes them.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    logical_id: constr(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,99}$") = Field(
+        ..., alias="logicalId"
+    )
+    """
+    Stable id of a construct, unique in the project. Deploys match resources on it.
+    """
+    table: constr(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,99}$")
+    """
+    Stable id of a construct, unique in the project. Deploys match resources on it.
+    """
+    key: str
+    """
+    The SHORT_TEXT column that names each row for good.
+    """
+    policy: Literal["OFFER", "UPDATE_UNLESS_EDITED", "REPLACE", "ADD"] | None = None
+    """
+    What a release does to an existing row's column. OFFER (default): the tenant accepts, declines or merges each new version. UPDATE_UNLESS_EDITED: follows the project until the tenant edits it. REPLACE: always the project's. ADD: only set when the row is added.
+    """
+    columns: (
+        dict[str, Literal["OFFER", "UPDATE_UNLESS_EDITED", "REPLACE", "ADD"]] | None
+    ) = None
+    """
+    A column's own policy, where it differs.
+    """
+    rows: list[dict[str, Any]] | None = None
+    source: Source | None = None
+    """
+    Instead of rows: a JSON file with the list of rows.
+    """
+
+
 class ManifestV2FileRef(BaseModel):
     model_config = ConfigDict(
         extra="allow",
@@ -11741,6 +12221,10 @@ class ManifestV2Role(BaseModel):
         None, alias="tablePolicies"
     )
     assignments: list[ManifestV2Principal] | None = None
+    members: Members | None = None
+    """
+    Who holds the role, from a project table such as a team list: the people whose account email is in emailColumn of a row that meets all of where. The table must be in roleOnlyTables.
+    """
     permissions: list[str] | None = None
     """
     Shorthand for table policies: <table>_READ (every row, read-only) or <table>_WRITE (every row, writable). <table> is a project table's logicalId, or TABLE for all of them. A policy written out for the same table wins.
@@ -12341,17 +12825,11 @@ class AutessaToolConfig(BaseModel):
             "SPREADSHEET_SCRUB",
             "DOCUMENT_CACHE_LOOKUP",
             "DOCUMENT_CACHE_STORE",
-            "FIRSTPASS_REVIEW_SESSION",
-            "FIRSTPASS_BULK_DOC_OP",
-            "FIRSTPASS_AUDIT_QUERY",
-            "FIRSTPASS_VIDEO_TRACK",
-            "FIRSTPASS_PURGE_DERIVED",
             "PLATE_REVIEW",
             "DOCUMENT_STITCH",
             "DOCUMENT_CONCAT",
             "TOOL_PIPELINE",
             "DOCUMENT_BULK_INTAKE",
-            "PACKAGE_EXPORT",
             "NANO_BANANA_IMAGE_GEN",
             "AUDIO_TRANSCRIBE",
             "AUDIO_DETECT_SENSITIVE",
@@ -12364,15 +12842,9 @@ class AutessaToolConfig(BaseModel):
             "AUDIO_REDACTION_BUCKET_ACCESS",
             "AUDIO_REDACTION_RETRY_FAILED",
             "AUDIO_REDACTION_DELETE_ITEM",
-            "RECORDS_CLASSIFIER_GET_SETTINGS",
-            "RECORDS_CLASSIFIER_SAVE_DISPOSITION",
-            "RECORDS_CLASSIFIER_DELETE_DISPOSITION",
-            "RECORDS_CLASSIFIER_SAVE_RECORD_CATEGORY",
-            "RECORDS_CLASSIFIER_DELETE_RECORD_CATEGORY",
-            "RECORDS_CLASSIFIER_SET_RULE",
-            "RECORDS_CLASSIFIER_SET_OPTIONS",
             "MODEL_INFERENCE",
         ]
+        | str
         | None
     ) = Field(None, alias="toolType")
 
@@ -12527,6 +12999,26 @@ class Resources(BaseModel):
         None, alias="phoneNumbers"
     )
     app_keys: list[ManifestV2AppKey] | None = Field(None, alias="appKeys")
+    work_queues: list[ManifestV2WorkQueue] | None = Field(None, alias="workQueues")
+    content: list[ManifestV2Content] | None = None
+    upgrade_steps: list[ManifestV2UpgradeStep] | None = Field(
+        None, alias="upgradeSteps"
+    )
+    """
+    Run in this order, after the deploy.
+    """
+    live_counts: list[ManifestV2LiveCount] | None = Field(None, alias="liveCounts")
+    change_logs: list[ManifestV2ChangeLog] | None = Field(None, alias="changeLogs")
+    bucket_feeds: list[ManifestV2BucketFeed] | None = Field(None, alias="bucketFeeds")
+    checks: list[ManifestV2Check] | None = None
+    upload_tables: list[ManifestV2UploadTable] | None = Field(
+        None, alias="uploadTables"
+    )
+    notify_targets: list[ManifestV2NotifyTarget] | None = Field(
+        None, alias="notifyTargets"
+    )
+    metrics: list[ManifestV2Metric] | None = Field(None, max_length=50)
+    alarms: list[ManifestV2Alarm] | None = Field(None, max_length=50)
 
 
 class ManifestV2App(BaseModel):
@@ -12577,6 +13069,12 @@ class ManifestV2Permissions(BaseModel):
     api_key_scopes: list[ManifestV2ApiKeyScope] | None = Field(
         None, alias="apiKeyScopes"
     )
+    role_only_tables: list[constr(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,99}$")] | None = (
+        Field(None, alias="roleOnlyTables")
+    )
+    """
+    Tables only someone with a role on them, or the table's admins, may use. Without it, anyone the table is shared with who has no role sees every row. A deploy turns this on, never off.
+    """
 
 
 class ModelTurnRequest(BaseModel):

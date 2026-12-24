@@ -16,6 +16,7 @@ from urllib.parse import quote
 import httpx
 from pydantic import BaseModel
 
+from ._extra_headers import merge_headers, resolve_extra_headers
 from ._version import __version__
 from .errors import (
     AutessaConnectionError,
@@ -90,7 +91,7 @@ class _Base:
         self.backoff_base = backoff_base
         self.backoff_max = backoff_max
         self.feature = feature
-        self._extra_headers = dict(headers or {})
+        self._extra_headers = resolve_extra_headers(headers)
 
     # -- request building -------------------------------------------------
 
@@ -125,18 +126,18 @@ class _Base:
                 query[k] = "true" if v else "false"
             elif isinstance(v, (list, tuple)):
                 query[k] = ",".join(str(x) for x in v)
-        hdrs: dict[str, str] = {
-            "User-Agent": self.user_agent(feature),
-            "Accept": "application/json",
-            **self._extra_headers,
-        }
+        hdrs = merge_headers(
+            {"User-Agent": self.user_agent(feature), "Accept": "application/json"},
+            # A call that doesn't sign in goes to a storage link, not to the API.
+            self._extra_headers if auth else {},
+        )
         if auth:
             # The key goes in as-is: no "Bearer" prefix.
             hdrs["Authorization"] = self.api_key
         if method == "POST" and idempotency_key is not False:
             hdrs["Idempotency-Key"] = str(idempotency_key or uuid.uuid4())
         if headers:
-            hdrs.update(headers)
+            hdrs = merge_headers(hdrs, headers)
         retriable = method in IDEMPOTENT_METHODS or any(k.lower() == "idempotency-key" for k in hdrs)
         # Empty params would replace a query string already in the URL (a presigned link's signature).
         kwargs: dict[str, Any] = {"params": query} if query else {}
@@ -199,6 +200,11 @@ class AutessaClient(_Base):
         max_attempts: Tries per request, counting the first (default 5).
             Retries happen on 429, 502, 503, 504 and network errors, with
             backoff and jitter, and honor ``Retry-After``.
+        headers: Extra headers on every request to Autessa, for example for a
+            proxy in front of it. Added to the ones in ``AUTESSA_EXTRA_HEADERS``
+            (a JSON object of names to values); for the same header, this option
+            wins. They can't set ``Authorization`` or the headers the client sets
+            for each request, such as ``Content-Type``.
         http_client: An ``httpx.Client`` to use instead of making one.
     """
 

@@ -34,6 +34,17 @@ match things up, so keep it stable. Renaming it means delete and re-create.
 | `PhoneNumber(number= or area_code=/country=/capabilities=, agent= or external_agent=, voice=, greeting=)` | A company phone number and where its calls go. Deploy binds `number` (E.164), or else an unrouted number that meets the requirement. It buys one only with the stage's `allowPhonePurchase: true` **and** `deploy --allow-purchase`, and never releases a number. |
 | `FirewallPolicy(policy=)` | Named firewall settings to share between agents: pass it as `Agent(firewall=policy)`. For one agent, `firewall={...}` on the agent is shorter. The settings are the names in `FIREWALL_POLICY_SETTINGS`; `build` refuses any other. To block prompt injection, set `injectionThreshold` and add a `BLOCK` rule on `injection.score`. |
 | `AppKey(secret_name=, allowed_hosts=, bound_tools=, scopes=, rotation=)` | A scoped key a deploy makes and seals. See [below](#saved-payments-caller-checks-and-app-keys). |
+| `WorkQueue(max_concurrency=, stages=)` | A queue for background work. The tenant's own concurrency stays. `pause_for_upgrades=True` holds it during a deploy and its upgrade steps. `stale_after_upgrade=True` skips items queued before a deploy that changed what they use. New work is refused while a required update is pending unless `refuse_while_update_required=False`. |
+| `UpgradeStep(tool=, background=, new_tenants=, required=)` | A change to existing data that runs once per tenant after the deploy, a page at a time. `required=True`: queues take no new work until it is done. |
+| `LiveCount(table=, columns=)` | Counts of a table's rows, kept current. |
+| `ChangeLog(table=, columns=)` | Every change to these columns: old and new value, who and when. |
+| `BucketFeed(queue=, tool=, connection_tools=)` | What to do with files that arrive in a bucket the company connects. |
+| `Check(queue=, tool=, every_seconds=)` | A tool that runs again and again to find and fix stuck work. |
+| `UploadTable(table=, queue=, tool=, upload_keys_only=, own_events=, upload_keys=)` | A table files are uploaded into. `upload_keys=UploadKeys(managed_by=, acts_as=)` lets the company make its own keys for it (see [Upload keys](#upload-keys)). |
+| `NotifyTarget(sender_tools=, admin_tools=, description=)` | An outbound webhook the project's scripts send notices to. The company sets the address. See [Notices, metrics and alarms](#notices-metrics-and-alarms). |
+| `Metric(name=, unit=, kind=, dimensions=)`, `Alarm(metric=, comparison=, threshold=, periods=, period_seconds=)` | The project's own numbers, and when one needs a person. |
+| `Role(members=)` with `Table(role_only=True)` | A role for the people in a project table. |
+| `Content(table=, key=, source=, columns=)` | Rows you ship into one of your tables. The tenant accepts, declines or merges each new version unless a column's policy says otherwise. |
 | `SecretRef(name=)` | An existing Autessa Secret, by name. Only the name goes in the project; the value never does. Deploy checks it exists and binds it. Pass it as `McpServer(auth_secret=)` or `external_agent={"auth_secret": ...}`. |
 | `Grant(principal=company_role("Developer"), resource=, level=)` | Give an existing company role, `group("name")` (a team) or `member("{{email}}")` access to a resource. |
 | `Role`, `RowLevelSecurity` | Which table rows people can see. A role's `permissions` are `<table>_READ` or `<table>_WRITE` strings (see below). A `Role` is not a company role, so it can't be a `Grant` principal. |
@@ -128,6 +139,50 @@ Tool(project, "GetBalance", source="tools/get_balance.as", auth_gate=AuthGate(
 AppKey(project, "SiteKey", secret_name="portal-site-key", allowed_hosts=["api.autessa.com"], bound_tools=[get_logo],
        scopes=[{"ref": assets, "operations": ["READ"]}], rate_limit_per_minute=600)
 ```
+
+## Upload keys
+
+An upload table can let the company make its own keys for sending files into it, from the project's apps, with
+no one signed in. Name two project roles: the people who make, rotate and revoke the keys, and the role the keys act
+under. The second must be the narrowest kind: held by nobody, and able to write this table and nothing else.
+`build` refuses anything wider, the way the deploy would:
+
+```python
+inbox = Table(project, "Inbox", columns=[Column("title", "SHORT_TEXT")])
+admins = Role(project, "UploadAdmins", permissions=["INBOX_READ"])
+keys = Role(project, "UploadKey", permissions=["INBOX_WRITE"])
+UploadTable(project, "InboxFiles", table=inbox, upload_keys_only=True,
+            upload_keys=UploadKeys(managed_by=admins, acts_as=keys))
+```
+
+Rows a key sends have `uploaded_by` set to `upload-key:<key id>`.
+
+## Notices, metrics and alarms
+
+**Notices.** A `NotifyTarget` is a named place the project's scripts send notices to: an outbound webhook, signed
+and retried. The company sets its https address in the tenant, through a script of one of `admin_tools`; a deploy
+never sets or reads it. `sender_tools` may only send:
+
+```python
+NotifyTarget(project, "StatusHook", description="Where status changes go.",
+             sender_tools=[send_update], admin_tools=[set_address])
+```
+
+Each delivery carries `X-Autessa-Timestamp`, `X-Autessa-Signature` and `X-Autessa-Delivery` (the same on every
+try, to drop repeats). Check it with `autessa.core.verify_webhook`, like any Autessa webhook.
+
+**Metrics and alarms.** Declare the numbers your scripts send with `metrics.count(name, dims?, n?)` and
+`metrics.gauge(name, value)`; a name the project doesn't declare is not kept. An `Alarm` watches one of them, and
+company admins see its state on the Deployments page:
+
+```python
+finished = Metric(project, "finished", name="RecordsFinished", dimensions=["Lane"])
+Alarm(project, "stalled", metric=finished, dimensions={"Lane": "long"}, comparison="LT", threshold=1,
+      periods=3, period_seconds=600)
+```
+
+At most 50 metrics and 50 alarms, 3 dimensions a metric. Stage, Project, Company and Pool are added by the platform,
+so a metric can't declare them. A period is whole minutes, and an alarm looks at most one day back.
 
 ## Stages
 
@@ -361,6 +416,7 @@ Passing locally doesn't prove a tool works in a tenant. Run it there before you 
 | `autessa-cdk diff --stage X` | Shows creates, updates, deletes and access changes. Marks anything that **WIDENS** access, anything that costs money (**WILL PURCHASE**, today only buying a phone number), any existing resource the deploy takes over (**ADOPT**) and any dropped column (**DELETES DATA**). `--fail-on-widen` exits 3. |
 | `autessa-cdk deploy --stage X` | Uploads only the files Autessa doesn't have, shows the diff, asks, applies, and waits. It refuses changes that widen access unless you pass `--allow-widen`, changes that cost money unless you pass `--allow-purchase`, changes that take over an existing resource unless you pass `--adopt`, and changes that delete columns unless you pass `--allow-destructive`. `--yes` skips the question; `--prune` deletes resources you removed. |
 | `autessa-cdk rollback --stage X [--to <id>]` | Goes back to the last good deployment, or a given one. |
+| `autessa-cdk remove --stage X` | Removes the whole project from a stage. See [Remove a project](#remove-a-project). |
 | `autessa-cdk deployments --stage X` | Lists past deployments. |
 | `autessa-cdk pull --stage X [--resources a,b]` | Writes the tenant's resources to `autessa.yaml` and downloads tool sources. `--resources` takes logical ids or kinds (`tables`, `tools`, ...), and what they depend on comes too. An agent's firewall policy comes back in `firewallPolicies` as `{ logicalId: <Policy>.<Agent>, agent: <Agent>, setting }`, the same entry `build` writes for an agent's `firewallPolicy`, so the file deploys back unchanged. `firewallPolicies` (or a policy's logicalId) also brings the agents it's on. |
 | `autessa-cdk publish --stage X` | Publishes what the stage has deployed to the Marketplace, as the listing in `autessa.listing.yaml`. See [Publish to the Marketplace](#publish-to-the-marketplace). |
@@ -443,7 +499,8 @@ The first deploy to a tenant may find a table, tool, agent or app already there 
 
 - A column you added is added, an index you turn on or off is applied, and a select option you add is added.
 - A column you dropped is marked **DELETES DATA**, and `deploy` stops until you pass `--allow-destructive`. A column the project never declared (added by hand, or on an adopted table) is left alone, and `diff` names it.
-- A change Autessa can't make in place, such as a new column type or masking an existing column, stops the preview with what to do instead.
+- A change Autessa can't make in place, such as a new column type, unmasking a column or turning on word search for an existing column, stops the preview with what to do instead.
+- Masking an existing column is a normal change: the deploy seals its values in the background.
 
 ```
   ~ update  tables           Notes  (-column old (deletes its data), +column fresh)
@@ -451,6 +508,25 @@ The first deploy to a tenant may find a table, tool, agent or app already there 
 ```
 
 A resource changed in the tenant since the last deploy shows `edited in the tenant` in `diff`, and the deploy replaces those edits with the project's version.
+
+## Remove a project
+
+`autessa-cdk remove --stage X` takes the whole project out of a stage. It shows every step first, in the order it
+runs, each table with its row count and anything that deletes data marked **DELETES DATA**, then asks you to type
+the project's name. What the project adopted is released, not deleted. The removal runs exactly as previewed, and
+you can follow it like a deploy.
+
+| Flag | What it does |
+|---|---|
+| `--preview` | Only show what would be removed. |
+| `--confirm <project>` | The project's name, for pipelines that can't answer the prompt. |
+| `--revoke-deploy-keys` | Also revoke the deploy keys that deploy only this project. |
+| `--project <name>` | Remove another project than the one in `--dir`. |
+| `--no-wait`, `--timeout` | As for `deploy`. |
+
+From code: `client.remove_preview(project, stage)` returns a `RemovePreview` (`steps`, `fingerprint`,
+`deletes_data`, `warnings`, ...), and `client.remove(project, stage, confirm=project, fingerprint=preview.fingerprint)`
+starts the removal. The deploy key needs "Deploy".
 
 ## References in scripts and apps
 
