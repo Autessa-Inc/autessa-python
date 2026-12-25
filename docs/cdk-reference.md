@@ -30,7 +30,7 @@ match things up, so keep it stable. Renaming it means delete and re-create.
 | `Manager(agents=)` | Routes work between agents. |
 | `Trigger(table=, trigger_type=, invoke_tool=)`, `ScheduledEvent`, `Webhook` | Things that start work. |
 | `McpServer(url=)` | An MCP server agents can use. |
-| `App(dir=, build_command=, out_dir=, grants=)` | A React app. `grants` is what its visitors may reach (below). `build` sends its source files (like `autessa app push`); Autessa builds and publishes it. `build_command` runs first when set, and `out_dir` is left out. |
+| `App(dir=, build_command=, out_dir=, grants=, capabilities=)` | A React app. `grants` is what its visitors may reach (below); `capabilities` declares what its code does for its users (see [App capabilities](#app-capabilities)). `build` sends its source files (like `autessa app push`); Autessa builds and publishes it. `build_command` runs first when set, and `out_dir` is left out. |
 | `PhoneNumber(number= or area_code=/country=/capabilities=, agent= or external_agent=, voice=, greeting=)` | A company phone number and where its calls go. Deploy binds `number` (E.164), or else an unrouted number that meets the requirement. It buys one only with the stage's `allowPhonePurchase: true` **and** `deploy --allow-purchase`, and never releases a number. |
 | `FirewallPolicy(policy=)` | Named firewall settings to share between agents: pass it as `Agent(firewall=policy)`. For one agent, `firewall={...}` on the agent is shorter. The settings are the names in `FIREWALL_POLICY_SETTINGS`; `build` refuses any other. To block prompt injection, set `injectionThreshold` and add a `BLOCK` rule on `injection.score`. |
 | `AppKey(secret_name=, allowed_hosts=, bound_tools=, scopes=, rotation=)` | A scoped key a deploy makes and seals. See [below](#saved-payments-caller-checks-and-app-keys). |
@@ -46,7 +46,8 @@ match things up, so keep it stable. Renaming it means delete and re-create.
 | `Role(members=)` with `Table(role_only=True)` | A role for the people in a project table. |
 | `Content(table=, key=, source=, columns=)` | Rows you ship into one of your tables. The tenant accepts, declines or merges each new version unless a column's policy says otherwise. |
 | `SecretRef(name=)` | An existing Autessa Secret, by name. Only the name goes in the project; the value never does. Deploy checks it exists and binds it. Pass it as `McpServer(auth_secret=)` or `external_agent={"auth_secret": ...}`. |
-| `Grant(principal=company_role("Developer"), resource=, level=)` | Give an existing company role, `group("name")` (a team) or `member("{{email}}")` access to a resource. |
+| `Grant(principal=company_role("Developer"), resource=, level=)` | Give an existing company role, `team(t)` (a project `Team`), `group("name")` (a company team) or `member("{{email}}")` access to a resource. |
+| `Team(name=, description=, managed_by=, leads=, directory=)` | An Autessa team the project owns. `team(t)` in a role's `assignments` gives the role to everyone on it; as a grant's principal it shares a resource with them. `name` is unique in the project; `managed_by` is the project team (a `Team` or its logical id, or the team itself) whose members also run it; `leads` are the emails of its first leads, used only when the deploy creates it; `directory` (`{"members": ..., "leads": ...}`, each `{"departments": [...], "titles": [...]}`) puts people on it or makes them its leads by directory department or job title. A deploy creates it, renames it, sets who manages it and keeps its directory rule; it never adds or removes members or leads by hand. See [Teams](#teams). |
 | `Role`, `RowLevelSecurity` | Which table rows people can see. A role's `permissions` are `<table>_READ` or `<table>_WRITE` strings (see below). A `Role` is not a company role, so it can't be a `Grant` principal. |
 | `ApiKeyScope` | Which resources an existing API key can reach. |
 
@@ -139,6 +140,49 @@ Tool(project, "GetBalance", source="tools/get_balance.as", auth_gate=AuthGate(
 AppKey(project, "SiteKey", secret_name="portal-site-key", allowed_hosts=["api.autessa.com"], bound_tools=[get_logo],
        scopes=[{"ref": assets, "operations": ["READ"]}], rate_limit_per_minute=600)
 ```
+
+## Teams
+
+A `Team` is an Autessa team the project owns. Give it roles and grants, and let its managers decide who is on it:
+
+```python
+from autessa.cdk import Grant, Role, Team, team
+
+leads = Team(project, "tm_leads", name="Support: Leads", managed_by="tm_leads")
+agents = Team(project, "tm_agents", name="Support: Agents", managed_by=leads)
+Role(project, "r_agent", name="Support agent", assignments=[team(agents)], permissions=["Tickets_WRITE"])
+Grant(project, "g_desk", principal=team(agents), resource=desk, level="VIEW")
+```
+
+- Everyone on `Support: Agents` holds `r_agent` and can view the `desk` app. The leads add and remove agents, and each other (the team manages itself).
+- A deploy creates a team, renames it, sets who manages it and keeps its directory rule; it never adds or removes members or leads by hand. Members and leads changed in the app or on the Teams page survive every deploy.
+- `leads` lists company members' emails (use variables, so emails stay out of code) who become the first leads when the deploy creates the team. Later deploys never change leads: the team's leads run that in the app. `managed_by` names a project team whose members also run this one.
+- `directory` puts people on the team (`members`) or makes them its leads (`leads`) by the department or job title their own organization's directory reported at their latest sign-in. A side matches when the department is in its `departments` OR the title is in its `titles` (exact, ignoring case and surrounding spaces). People leave when they stop matching; nobody removes them by hand. Each side is optional, but the rule must name at least one value.
+
+```python
+Team(project, "tm_ops", name="Operations", leads=["{{opsLeadEmail}}"],
+     directory={"members": {"departments": ["Operations"], "titles": ["Dispatcher"]},
+                "leads": {"titles": ["Operations Manager"]}})
+```
+
+- The build refuses two teams with the same name, a `managed_by` that isn't a team in the project, a lead that isn't an email address, a directory rule or side that names no department or title, and a team nobody would run: give it `leads`, `managed_by`, or a directory rule with a `leads` side.
+- In local tests, `as_={"teams": ["Support: Agents"]}` (or `as: { teams: [...] }` in a test file) runs as someone on that team, holding the roles assigned to it. `as_={"user": {"department": "Operations"}}` (or `title`) runs as someone whose directory profile says so: they are on every project team whose rule matches them, holding its roles, and a team whose `leads` side matches lists them in the identity's `leadOf`.
+
+## App capabilities
+
+An app's `capabilities` declare what its code does for the people using it (`APP_CAPABILITIES` lists them):
+
+```python
+App(project, "Desk", dir="apps/desk", capabilities=["TEAM_MEMBERS", "SHARING"])
+```
+
+- The capabilities are `PERSONAL_CONNECTIONS` (connect the person's own accounts; needs no approval), `CONNECTORS` (manage connectors), `CONTENT` (build and publish tools and agents), `AUTOMATIONS` (set up automations), `SHARING` (share or transfer ownership), `MEMBERS` (invite or remove company members), `TEAM_MEMBERS` (add or remove team members), `CREDENTIALS` (manage API keys and Secrets), `APPS` (build and publish apps) and `PHONE` (manage phone numbers).
+- A deploy declares them, as the app's settings do. A company Admin still approves each one there; a deploy never does. Dropping one withdraws the declaration the project made. Leave `capabilities` out to keep the app's declarations as they are.
+- The build refuses an unknown capability and one listed twice.
+
+## Work queues and grants
+
+Work queues have no sharing: anyone in the company may add work to one, and each item runs as the person who added it. So a grant can't name a work queue (the build refuses it, as the deploy does); grant `USE` on the tools its items run instead.
 
 ## Upload keys
 
@@ -318,7 +362,7 @@ cases:
       logs: looked up B2
 ```
 
-- `as`: a project role, `{role, user}`, `{anonymous: true}` or `{system: true}`. With no `as`, the tool runs as the table owner, who sees everything.
+- `as`: a project role, `{role, user}`, `{teams}`, `{anonymous: true}` or `{system: true}`. `teams` lists team names (or a project team's logical id); the person holds every project role assigned to one of them, as on the platform. `user: { department, title }` puts the person on every project team whose directory rule matches them. With no `as`, the tool runs as the table owner, who sees everything.
 - `steps:` runs several tools in turn on the same data; each step takes `run`, `inputs`, `as`, `advance` (`1d`), `seed` and `expect`.
 - `expect.error`: text, or `{category, contains}`. Without it, a failed run fails the case.
 - Matchers: `{ $contains: text }`, `{ $matches: regex }`, `{ $any: true }`, `{ $absent: true }`, `{ $gte: 1 }`, `{ $lte: 1 }`.
@@ -387,7 +431,7 @@ seed:
     - { orderId: A1, customerEmail: ana@example.test }
 run:                    # tools to run after seeding
   - { tool: LoadStarterData }
-actors:                 # who the picker offers. Default: the owner and each role
+actors:                 # who the picker offers. Default: the owner, each role and a member of each project team
   - { id: ana, label: Ana, group: Customers, as: { role: Customer, user: { email: ana@example.test } } }
 ```
 
@@ -402,7 +446,7 @@ Passing locally doesn't prove a tool works in a tenant. Run it there before you 
 - **Models and agents.** Stubs return what you wrote. No model runs, so prompts, tool choice, firewall policies and voice are untested.
 - **Outside services.** HTTP, SMS, email, connectors and payments are stubbed, so a stub proves your code handles that reply, not that the service sends it. Secret allowed-hosts aren't modeled: locally a secret goes to any https host.
 - **Database.** Filters, sorting and paging follow AutessaDB's rules on an in-memory list. There's no real SQL, so joins, aggregates, vector and semantic search, computed columns and file storage aren't run (stub those tools). Tables and writes aren't concurrent, and paging cursors are simple offsets.
-- **Permissions.** Row security and column rules are checked from your project's roles. Grants, API key scopes, app sign-in, and anything set in the tenant outside the project aren't enforced, and a tenant's existing data and limits aren't known.
+- **Permissions.** Row security and column rules are checked from your project's roles, including the roles a run's `teams` (or a `user` department or title that matches a team's directory rule) hold through team assignments. Grants, API key scopes, app sign-in, and anything set in the tenant outside the project aren't enforced, and a tenant's existing data and limits aren't known.
 - **Schedules and webhooks.** Scheduled events don't fire on their own; run their tools from a test. Agent and manager triggers don't run. Tool triggers run right after the tool that wrote the row, not on a queue.
 - **`autessa.*` methods.** Apart from table calls and `user.role`, these need a stub, and a misspelled method isn't caught.
 - **Helpers.** `queues`, `vault`, `computePlan` and `telehealth` throw unless stubbed.

@@ -248,6 +248,13 @@ def _permissions(perms: Mapping[str, Any], warnings: list[str]) -> dict[str, Any
                 }
             )
         )
+    teams = [
+        _drop_none({
+            "logicalId": t["logicalId"], "name": t.get("name"), "description": t.get("description"),
+            "managedBy": t.get("managedBy"), "leads": t.get("leads"), "directory": t.get("directory"),
+        })
+        for t in perms.get("teams") or []
+    ]
     grants = []
     for g in perms.get("grants") or []:
         grants.append(
@@ -290,6 +297,7 @@ def _permissions(perms: Mapping[str, Any], warnings: list[str]) -> dict[str, Any
         {
             "grants": grants,
             "roles": roles,
+            "teams": teams,
             "rowLevelSecurity": rls,
             "apiKeyScopes": scopes,
             "roleOnlyTables": perms.get("roleOnlyTables"),

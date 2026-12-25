@@ -2,6 +2,15 @@
 
 All notable changes to this package are listed here. This project uses semantic versioning.
 
+## 0.4.0
+
+- `Team` takes `leads` (emails of the first leads, used only when the deploy creates the team) and `directory` (`{"members": ..., "leads": ...}`, each `{"departments": [...], "titles": [...]}`): people whose directory department or job title matches are on the team or run it. A deploy creates a team, renames it, sets who manages it and keeps its directory rule; it never adds or removes members or leads by hand. The build refuses a team nobody would run (no `leads`, `managed_by` or directory `leads` side), a lead that isn't an email address, and a directory rule or side that names nothing.
+- `App` takes `capabilities` (`APP_CAPABILITIES`: the ten the platform knows); the build refuses an unknown one or one listed twice.
+- A grant on a work queue is refused at build, with the deploy API's explanation: work queues have no sharing, so grant `USE` on the tools its items run instead.
+- The local test runner puts a person on every project team whose directory rule matches their `user` department or title (`as_={"user": {"department": "Operations"}}`). Rebuilt from `@autessa/cdk` with directory rules; the app kit gains `services/teams.ts`.
+- New `Team` and `team(...)`: a team the project owns, with `name`, `description` and `managed_by` (a project team, or the team itself). `team(t)` gives a role to everyone on the team or shares a resource with them; it is written as a `TEAM` principal by the team's name. Two teams with one name, or a `managed_by` that isn't a project team, are refused at build. A deploy never adds or removes a team's members.
+- The local test runner gives a person on a team (`as_={"teams": [...]}`) the roles assigned to the team, and `autessa-cdk dev` offers a member of each project team. Rebuilt from `@autessa/cdk` with project teams.
+
 ## 0.3.0
 
 - New `AnalyticsTable`, `AnalyticsColumn`, `AnalyticsType` and `AnalyticsField`: columnar tables for large volumes of events, with `partition_by` and `sort_by`, row-level security and access grants. Bad SQL names, repeated columns and layouts that name a missing or masked column are caught at build.

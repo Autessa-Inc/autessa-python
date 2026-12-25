@@ -11,7 +11,7 @@ import re
 import runpy
 import shutil
 import subprocess
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from importlib import resources
 from pathlib import Path
@@ -19,7 +19,7 @@ from typing import Any
 
 import yaml
 
-from .constructs import Project
+from .constructs import APP_CAPABILITIES, Project
 from .wire import to_server_manifest
 
 __all__ = [
@@ -436,6 +436,154 @@ def _check_upload_keys(frag: Mapping[str, Any]) -> None:
         raise BuildError("Upload keys are set up wrong:\n  " + "\n  ".join(problems))
 
 
+#: Most values one side of a directory rule may list (departments plus titles), and the longest value.
+_DIRECTORY_MAX_VALUES = 100
+_DIRECTORY_MAX_LENGTH = 255
+_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+$")
+
+
+def _directory_problems(lid: str, directory: Any) -> list[str]:
+    """Problems with one team's ``directory`` rule; it must name at least one value, on a side that names one."""
+    if not isinstance(directory, Mapping):
+        return [f"Team {lid}: directory must be {{ members?, leads? }}."]
+    out: list[str] = []
+    for k in directory:
+        if k not in ("members", "leads"):
+            out.append(f'Team {lid}: directory has no "{k}". It takes members and leads.')
+    sides = 0
+    for side in ("members", "leads"):
+        match = directory.get(side)
+        if side not in directory:
+            continue
+        sides += 1
+        if not isinstance(match, Mapping):
+            out.append(f"Team {lid}: directory {side} must be {{ departments?, titles? }}.")
+            continue
+        count = 0
+        for k in match:
+            if k not in ("departments", "titles"):
+                out.append(f'Team {lid}: directory {side} has no "{k}". It takes departments and titles.')
+        for field_name in ("departments", "titles"):
+            if field_name not in match:
+                continue
+            values = match[field_name]
+            if not isinstance(values, list):
+                out.append(f"Team {lid}: directory {side}.{field_name} must be a list.")
+                continue
+            seen: set[str] = set()
+            for v in values:
+                text = v.strip() if isinstance(v, str) else ""
+                if not text:
+                    out.append(f"Team {lid}: directory {side}.{field_name} has an empty value.")
+                elif len(text) > _DIRECTORY_MAX_LENGTH:
+                    out.append(f"Team {lid}: a directory {side}.{field_name} value is longer than {_DIRECTORY_MAX_LENGTH} characters.")
+                elif text.lower() in seen:
+                    out.append(f'Team {lid}: directory {side}.{field_name} lists "{text}" twice.')
+                else:
+                    seen.add(text.lower())
+            count += len(values)
+        if count == 0:
+            out.append(f"Team {lid}: directory {side} names no department or title.")
+        if count > _DIRECTORY_MAX_VALUES:
+            out.append(f"Team {lid}: directory {side} may list at most {_DIRECTORY_MAX_VALUES} values.")
+    if sides == 0:
+        out.append(f"Team {lid}: a directory rule needs at least one department or title, for members or for leads.")
+    return out
+
+
+def _check_teams(frag: Mapping[str, Any], ids: Mapping[str, str]) -> None:
+    """Refuse project teams the deploy API would: a team needs a name, no two teams share a name (roles and grants name
+    a team by it), ``managedBy`` names a project team (the team itself is allowed), ``leads`` are email addresses, a
+    directory rule names at least one department or title, and someone runs the team: ``leads``, ``managedBy``, or a
+    directory rule with a ``leads`` side."""
+    problems: list[str] = []
+    by_name: dict[str, str] = {}
+    for t in (frag.get("permissions") or {}).get("teams") or []:
+        lid = str(t.get("logicalId"))
+        name = t.get("name").strip() if isinstance(t.get("name"), str) else ""
+        if not name:
+            problems.append(f"Team {lid} needs a name.")
+        elif name.lower() in by_name:
+            problems.append(
+                f'Teams {by_name[name.lower()]} and {lid} are both named "{name}". Roles and grants name a team by its '
+                "name, so each needs its own."
+            )
+        else:
+            by_name[name.lower()] = lid
+        managed_by = t.get("managedBy")
+        if managed_by is not None and ids.get(str(managed_by)) != "teams":
+            problems.append(
+                f'Team {lid}: managedBy names "{managed_by}", which isn\'t a project team. Name a Team in this project, '
+                "or the team itself."
+            )
+        leads = t.get("leads")
+        if leads is not None and not isinstance(leads, list):
+            problems.append(f"Team {lid}: leads must be a list of email addresses.")
+        seen: set[str] = set()
+        for e in leads if isinstance(leads, list) else []:
+            email = e.strip() if isinstance(e, str) else ""
+            # A {{variable}} is filled in at deploy, so it can't be checked here.
+            if not _PLACEHOLDER.search(email) and not _EMAIL.match(email):
+                problems.append(f'Team {lid}: leads lists "{e}", which isn\'t an email address.')
+            elif email.lower() in seen:
+                problems.append(f'Team {lid}: leads lists "{email}" twice.')
+            else:
+                seen.add(email.lower())
+        directory = t.get("directory")
+        if directory is not None:
+            problems.extend(_directory_problems(lid, directory))
+        has_rule_leads = isinstance(directory, Mapping) and directory.get("leads") is not None
+        if not (isinstance(leads, list) and leads) and managed_by is None and not has_rule_leads:
+            problems.append(
+                f"Team {lid} would have nobody to run it: give it leads (company members' emails), a managedBy team, "
+                "or a directory rule with a leads side."
+            )
+    if problems:
+        raise BuildError("Teams are set up wrong:\n  " + "\n  ".join(problems))
+
+
+def work_queue_grant_refusal(logical_id: str) -> str:
+    """Why the deploy API refuses a grant on a work queue."""
+    return (
+        f'A grant names work queue "{logical_id}". Work queues have no sharing: anyone in the company may add work to '
+        "one, and each item runs as the person who added it, so grant USE on the tools its items run instead."
+    )
+
+
+def _check_grants(frag: Mapping[str, Any], ids: Mapping[str, str]) -> None:
+    """Refuse a grant the deploy API would: one on a work queue."""
+    problems = [
+        work_queue_grant_refusal(str(g.get("resource")))
+        for g in (frag.get("permissions") or {}).get("grants") or []
+        if ids.get(str(g.get("resource"))) == "workQueues"
+    ]
+    if problems:
+        raise BuildError(" ".join(problems))
+
+
+def _check_app_capabilities(apps: Sequence[Mapping[str, Any]]) -> None:
+    """Refuse an app capability the deploy API doesn't know, or one listed twice."""
+    problems: list[str] = []
+    for app in apps:
+        caps = app.get("capabilities")
+        if caps is None:
+            continue
+        lid = str(app.get("logicalId"))
+        if not isinstance(caps, list):
+            problems.append(f"App {lid}: capabilities must be a list.")
+            continue
+        seen: set[str] = set()
+        for c in caps:
+            if c not in APP_CAPABILITIES:
+                problems.append(f'App {lid}: "{c}" is not an app capability. Use {", ".join(APP_CAPABILITIES)}.')
+            elif c in seen:
+                problems.append(f"App {lid}: capabilities lists {c} twice.")
+            else:
+                seen.add(c)
+    if problems:
+        raise BuildError(" ".join(problems))
+
+
 #: A metric name the platform keeps for itself.
 _RESERVED_METRIC_NAMES = ("ProjectAlarmsInAlarm",)
 
@@ -553,6 +701,8 @@ def build(root: Path | str = ".", *, skip_build: bool = False, fragment: Mapping
     resources_ = frag.setdefault("resources", {})
     ids = _all_logical_ids(frag)
     _check_refs(frag, ids)
+    _check_teams(frag, ids)
+    _check_grants(frag, ids)
     _check_upload_keys(frag)
     _check_metrics(frag)
 
@@ -598,11 +748,14 @@ def build(root: Path | str = ".", *, skip_build: bool = False, fragment: Mapping
         for key in ("customDomain", "auth"):
             if app.get(key):
                 spec[key] = app[key]
+        if app.get("capabilities") is not None:
+            spec["capabilities"] = list(app["capabilities"])
         grants = _app_grants(app, ids)
         if grants is not None:
             spec["grants"] = grants
         apps.append(spec)
 
+    _check_app_capabilities(apps)
     _check_dependencies(frag, ids)
 
     by_path = {rel: digest for digest, (rel, _data) in files.items()}

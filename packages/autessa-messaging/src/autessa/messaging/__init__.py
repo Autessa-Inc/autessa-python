@@ -23,7 +23,7 @@ from autessa.core import (
 )
 from autessa.core.models import SendEmailInput, SendSmsInput
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 __all__ = ["Messaging", "AsyncMessaging", "AgentToolError", "AutessaClient", "AsyncAutessaClient", "AutessaError"]
 

@@ -28,6 +28,7 @@ Example ``autessa.config.py``::
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import re
 from collections.abc import Mapping, Sequence
@@ -78,21 +79,33 @@ __all__ = [
     "FirewallPolicy",
     "SecretRef",
     "Role",
+    "Team",
     "Grant",
     "RowLevelSecurity",
     "ApiKeyScope",
     "Variable",
     "company_role",
     "group",
+    "team",
     "member",
     "company",
     "ConstructError",
     "LEVELS",
+    "APP_CAPABILITIES",
 ]
 
 LOGICAL_ID = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,127}$")
 #: Access levels, narrowest first.
 LEVELS = ("VIEW", "USE", "EDIT", "ADMIN")
+
+#: Every app capability. PERSONAL_CONNECTIONS: connect the person's own accounts (needs no approval). CONNECTORS:
+#: manage connectors. CONTENT: build and publish tools and agents. AUTOMATIONS: set up automations. SHARING: share or
+#: transfer ownership. MEMBERS: invite or remove company members. TEAM_MEMBERS: add or remove team members.
+#: CREDENTIALS: manage API keys and Secrets. APPS: build and publish apps. PHONE: manage phone numbers.
+APP_CAPABILITIES = (
+    "PERSONAL_CONNECTIONS", "CONNECTORS", "CONTENT", "AUTOMATIONS", "SHARING", "MEMBERS", "TEAM_MEMBERS",
+    "CREDENTIALS", "APPS", "PHONE",
+)
 ColumnType = Literal[
     "SHORT_TEXT",
     "LONG_TEXT",
@@ -1550,6 +1563,9 @@ class App(Construct):
             publish from Autessa later.
         delete_missing_files: ``False`` keeps the app's files that are no longer in its folder. The platform deletes
             them otherwise.
+        capabilities: What the app's code does for the people using it (see :data:`APP_CAPABILITIES`), declared on
+            every deploy as the app's settings do. A company Admin still approves each one there; a deploy never does.
+            Dropping one withdraws the declaration. Leave it out to keep the app's declarations as they are.
     """
 
     kind = "App"
@@ -1574,8 +1590,10 @@ class App(Construct):
         description: str | None = None,
         publish: bool = True,
         delete_missing_files: bool | None = None,
+        capabilities: Sequence[str] | None = None,
     ) -> None:
         super().__init__(project, logical_id)
+        self.capabilities = None if capabilities is None else list(capabilities)
         self.dir, self.entry, self.name = dir, entry, name or logical_id
         self.description, self.publish, self.delete_missing_files = description, publish, delete_missing_files
         self.grants = _app_grants(logical_id, grants) if grants is not None else None
@@ -1608,6 +1626,7 @@ class App(Construct):
             "entry": self.entry,
             "customDomain": self.custom_domain,
             "auth": self.auth,
+            "capabilities": self.capabilities,
             "agentRefs": _refs(self.agents),
             "toolRefs": _refs(self.tools),
             "tableRefs": _refs(self.tables),
@@ -2500,8 +2519,8 @@ class Role(Construct):
     ``{"table": team, "emailColumn": "email", "where": [{"column": "role", "equals": "reviewer"}]}``. Every condition
     must hold; ``contains`` looks in text that holds a JSON list. Give that table ``role_only=True``.
 
-    ``assignments`` gives the role to ``company_role("name")``, ``group("name")``, ``member("{{ownerEmail}}")``
-    or ``company()`` (everyone in the company).
+    ``assignments`` gives the role to ``company_role("name")``, ``team(t)`` (everyone on a project :class:`Team`),
+    ``group("name")`` (a company team), ``member("{{ownerEmail}}")`` or ``company()`` (everyone in the company).
     """
 
     kind = "Role"
@@ -2524,7 +2543,7 @@ class Role(Construct):
         for a in assignments or []:
             if not isinstance(a, _Principal):
                 raise ConstructError(
-                    f"Role {logical_id}: each assignment is company_role(...), group(...), member(...) or company()."
+                    f"Role {logical_id}: each assignment is company_role(...), team(...), group(...), member(...) or company()."
                 )
         super().__init__(project, logical_id)
         self.name, self.permissions = name or logical_id, list(permissions)
@@ -2532,24 +2551,104 @@ class Role(Construct):
         self.assignments = list(assignments or [])
         self.members = None if members is None else dict(members)
 
+    def dependencies(self) -> list[str]:
+        return [a.ref for a in self.assignments if a.kind == "TEAM" and a.ref]
+
     def _body(self) -> dict[str, Any]:
         members = None if self.members is None else {**self.members, "table": _ref(self.members["table"])}
         return {
             "name": self.name,
             "description": self.description,
-            "assignments": [a.to_manifest() for a in self.assignments],
+            "assignments": [_resolve_team(self.project, a).to_manifest() for a in self.assignments],
             "permissions": self.permissions,
             "members": members,
         }
 
 
-#: How each kind of principal is named, as the deploy API takes it.
-_PRINCIPAL_SHAPES = {"ROLE": ("ROLE", "name"), "GROUP": ("TEAM", "name"), "MEMBER": ("USER", "email"), "COMPANY": ("COMPANY", None)}
+class Team(Construct):
+    """An Autessa team the project owns. Use it as a principal: ``team(t)`` in a :class:`Role`'s ``assignments`` gives
+    the role to everyone on the team, and ``Grant(principal=team(t))`` shares a resource with them::
+
+        leads = Team(project, "tm_leads", name="Support: Leads", managed_by="tm_leads")
+        agents = Team(project, "tm_agents", name="Support: Agents", managed_by=leads)
+        Role(project, "r_agent", name="Support agent", assignments=[team(agents)], permissions=["Tickets_WRITE"])
+
+    Args:
+        name: The team's name in the company. Roles and grants name the team by it, so it must be unique in the project.
+        description: What the team is for.
+        managed_by: The project team whose members also run this one: they add and remove its members and leads. It
+            may be the team itself. A :class:`Team` or its logical id. Without it the team is run by its leads.
+        leads: Emails of company members who become the first leads when the deploy creates the team. Used only then:
+            later deploys never change leads, which the team's leads run in the app. Use variables, so emails stay out
+            of code.
+        directory: Puts people on the team, or makes them its leads, by their directory department or job title:
+            ``{"members": {"departments": [...], "titles": [...]}, "leads": {...}}``. A person matches a side when their
+            department is one of its ``departments`` OR their job title is one of its ``titles`` (exact, ignoring case
+            and surrounding spaces), as their own organization's directory reported it at their latest sign-in; they
+            leave when they stop matching. Each side is optional, but the rule must name at least one value.
+
+    A deploy creates the team, renames it, sets who manages it and keeps its directory rule; it never adds or removes
+    members or leads by hand. ``leads`` seeds the first leads of a team the deploy creates. The build refuses a team
+    with none of ``leads``, ``managed_by`` or a directory rule with a ``leads`` side, since nobody would run it::
+
+        Team(project, "tm_ops", name="Operations", leads=["{{opsLeadEmail}}"],
+             directory={"members": {"departments": ["Operations"]}})
+    """
+
+    kind = "Team"
+    collection = "teams"
+    section = "permissions"
+
+    def __init__(
+        self,
+        project: Project,
+        logical_id: str,
+        *,
+        name: str,
+        description: str | None = None,
+        managed_by: Team | str | None = None,
+        leads: Sequence[str] | None = None,
+        directory: Mapping[str, Any] | None = None,
+    ) -> None:
+        if not isinstance(name, str) or not name.strip():
+            raise ConstructError(f"Team {logical_id} needs a name.")
+        super().__init__(project, logical_id)
+        self.name = name
+        self.description = description
+        self.managed_by = managed_by
+        self.leads = None if leads is None else list(leads)
+        self.directory = None if directory is None else copy.deepcopy(dict(directory))
+
+    def dependencies(self) -> list[str]:
+        ref = _ref(self.managed_by)
+        return [ref] if ref and ref != self.logical_id else []
+
+    def _body(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "description": self.description,
+            "managedBy": _ref(self.managed_by),
+            "leads": self.leads,
+        }
+
+    def to_manifest(self) -> dict[str, Any]:
+        out = super().to_manifest()
+        if self.directory is not None:  # kept even when empty, so the build refuses a rule that names nothing
+            out["directory"] = self.directory
+        return out
+
+
+#: How each kind of principal is named, as the deploy API takes it. A project team is written by its name.
+_PRINCIPAL_SHAPES = {
+    "ROLE": ("ROLE", "name"), "TEAM": ("TEAM", "name"), "GROUP": ("TEAM", "name"), "MEMBER": ("USER", "email"),
+    "COMPANY": ("COMPANY", None),
+}
 
 
 @dataclass(frozen=True)
 class _Principal:
-    kind: Literal["ROLE", "GROUP", "MEMBER", "COMPANY"]
+    #: ``TEAM`` is a project :class:`Team` by logical id (named by its name at build); ``GROUP`` a company team by name.
+    kind: Literal["ROLE", "TEAM", "GROUP", "MEMBER", "COMPANY"]
     ref: str | None
 
     def to_manifest(self) -> dict[str, Any]:
@@ -2571,6 +2670,25 @@ def group(name: str) -> _Principal:
     return _Principal("GROUP", name)
 
 
+def team(t: Team | str) -> _Principal:
+    """A project :class:`Team` (or its logical id), as a :class:`Grant` principal or a :class:`Role` assignment:
+    everyone on the team. It is written by the team's name."""
+    ref = _ref(t)
+    if not ref:
+        raise ConstructError("team(...) needs a Team or its logical id.")
+    return _Principal("TEAM", ref)
+
+
+def _resolve_team(project: Project, p: _Principal) -> _Principal:
+    """A ``team(...)`` principal with the team's name in place of its logical id."""
+    if p.kind != "TEAM":
+        return p
+    found = project._constructs.get(str(p.ref))
+    if not isinstance(found, Team):
+        raise ConstructError(f'A team principal names "{p.ref}", which is not a project Team.')
+    return _Principal("GROUP", found.name)
+
+
 def member(email_placeholder: str) -> _Principal:
     """One person, as a :class:`Grant` principal. Use a stage variable, like
     ``member(project.variable("ownerEmail"))``, so emails stay out of code."""
@@ -2583,10 +2701,11 @@ def company() -> _Principal:
 
 
 class Grant(Construct):
-    """Give a company role, group or person access to one resource.
+    """Give a company role, team or person access to one resource.
 
     Args:
-        principal: ``company_role("name")``, ``group("name")``, ``member("{{ownerEmail}}")`` or ``company()``.
+        principal: ``company_role("name")``, ``team(t)`` (a project :class:`Team`), ``group("name")`` (a company team),
+            ``member("{{ownerEmail}}")`` or ``company()``.
         resource: The resource (a construct or its logical id).
         level: ``VIEW``, ``USE``, ``EDIT`` or ``ADMIN`` (narrowest to widest).
     """
@@ -2601,9 +2720,11 @@ class Grant(Construct):
                 f"Grant {logical_id}: a Role controls which table rows people see, so it can't be given access to "
                 f'a resource. Use company_role("{principal.logical_id}") for a company role with that name, or group(...).'
             )
+        if isinstance(principal, Team):
+            raise ConstructError(f'Grant {logical_id}: use team({principal.logical_id!r}) as the principal for a Team.')
         if not isinstance(principal, _Principal):
             raise ConstructError(
-                f"Grant {logical_id}: principal must be company_role(...), group(...), member(...) or company()."
+                f"Grant {logical_id}: principal must be company_role(...), team(...), group(...), member(...) or company()."
             )
         if level not in LEVELS:
             raise ConstructError(f"Grant {logical_id}: level must be one of {', '.join(LEVELS)}.")
@@ -2612,11 +2733,13 @@ class Grant(Construct):
         self.resource, self.level = resource, level
 
     def dependencies(self) -> list[str]:
-        return [str(_ref(self.resource))]
+        teams = [self.principal.ref] if self.principal.kind == "TEAM" and self.principal.ref else []
+        return [str(_ref(self.resource)), *teams]
 
     def _body(self) -> dict[str, Any]:
+        principal = _resolve_team(self.project, self.principal)
         return {
-            "principal": _drop_none({"kind": self.principal.kind, "ref": self.principal.ref}),
+            "principal": _drop_none({"kind": principal.kind, "ref": principal.ref}),
             "resource": _ref(self.resource),
             "level": self.level,
         }

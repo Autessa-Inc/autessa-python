@@ -2,6 +2,10 @@
 
 All notable changes to this package are listed here. This project uses semantic versioning.
 
+## 0.4.0
+
+- The generated models follow the current API: project teams with leads and directory rules, and app capabilities.
+
 ## 0.3.0
 
 - Extra request headers: add a header of your own to every request, for networks that put a proxy in front of outside services.

@@ -86,6 +86,23 @@ def normalize_ids(node):
     return node
 
 
+def plain_emails(node):
+    """Read ``format: email`` strings as plain strings.
+
+    The generator would type them as Pydantic's ``EmailStr``, which needs the email-validator package; the server
+    checks the addresses, and the CDK build checks a team's leads itself.
+    """
+    if isinstance(node, dict):
+        if node.get("type") == "string" and node.get("format") == "email":
+            del node["format"]
+        for value in node.values():
+            plain_emails(value)
+    elif isinstance(node, list):
+        for value in node:
+            plain_emails(value)
+    return node
+
+
 def open_firewall_answers(spec: dict) -> dict:
     """Let every fixed-choice field of a firewall answer be any string.
 
@@ -132,7 +149,7 @@ def generate_models(spec_path: Path, out_file: Path) -> None:
     out_file.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         tmp_out = Path(tmp) / "models.py"
-        spec = open_firewall_answers(normalize_ids(json.loads(spec_path.read_text(encoding="utf-8"))))
+        spec = open_firewall_answers(plain_emails(normalize_ids(json.loads(spec_path.read_text(encoding="utf-8")))))
         spec_path = Path(tmp) / "autessa-openapi.json"
         spec_path.write_text(json.dumps(spec), encoding="utf-8")
         cmd = [

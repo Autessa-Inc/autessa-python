@@ -3880,7 +3880,7 @@ class ManifestV2Principal(BaseModel):
     type: Literal["COMPANY", "ROLE", "TEAM", "USER"]
     name: str | None = None
     """
-    Role or team name.
+    Role or team name. A TEAM principal may name a project team (permissions.teams) or a company team.
     """
     email: str | None = None
     """
@@ -3936,6 +3936,15 @@ class Members(BaseModel):
     """
     email_column: str = Field(..., alias="emailColumn")
     where: list[WhereItem] = Field(..., max_length=10, min_length=1)
+
+
+class ManifestV2TeamDirectoryMatch(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    departments: list[constr(min_length=1, max_length=255)] | None = None
+    titles: list[constr(min_length=1, max_length=255)] | None = None
 
 
 class ManifestV2RowLevelSecurity(BaseModel):
@@ -12231,6 +12240,19 @@ class ManifestV2Role(BaseModel):
     """
 
 
+class ManifestV2TeamDirectory(BaseModel):
+    """
+    A directory rule: people whose department or job title, as their own organization's directory reported it at their latest sign-in, matches are on the team (members) or run it (leads), with source DIRECTORY. They leave when they stop matching; nobody removes them by hand. A person matches a side when their department is in its departments OR their job title is in its titles (exact, ignoring case and surrounding spaces). Each side is optional, but the rule must name at least one value. Every deploy of a team the project owns keeps the rule as written.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    members: ManifestV2TeamDirectoryMatch | None = None
+    leads: ManifestV2TeamDirectoryMatch | None = None
+
+
 class FirewallInspectRequest(BaseModel):
     model_config = ConfigDict(
         extra="allow",
@@ -13054,27 +13076,62 @@ class ManifestV2App(BaseModel):
     """
     auth: ManifestV2AppAuth | None = None
     grants: ManifestV2AppGrants | None = None
+    capabilities: (
+        list[
+            Literal[
+                "PERSONAL_CONNECTIONS",
+                "CONNECTORS",
+                "CONTENT",
+                "AUTOMATIONS",
+                "SHARING",
+                "MEMBERS",
+                "TEAM_MEMBERS",
+                "CREDENTIALS",
+                "APPS",
+                "PHONE",
+            ]
+        ]
+        | None
+    ) = None
+    """
+    What the app's code does for the people using it. A deploy declares these, as the app's settings do; a company Admin still approves them there, and a deploy never does. Dropping one withdraws the declaration the project made. Absent leaves the app's declarations as they are.
+    """
 
 
-class ManifestV2Permissions(BaseModel):
+class ManifestV2Team(BaseModel):
+    """
+    A company team the project owns: a deploy creates it, renames it, sets who manages it and keeps its directory rule; it never adds or removes members or leads by hand (leads seeds the first leads of a team it creates).
+    """
+
     model_config = ConfigDict(
         extra="allow",
         populate_by_name=True,
     )
-    grants: list[ManifestV2Grant] | None = None
-    roles: list[ManifestV2Role] | None = None
-    row_level_security: list[ManifestV2RowLevelSecurity] | None = Field(
-        None, alias="rowLevelSecurity"
-    )
-    api_key_scopes: list[ManifestV2ApiKeyScope] | None = Field(
-        None, alias="apiKeyScopes"
-    )
-    role_only_tables: list[constr(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,99}$")] | None = (
-        Field(None, alias="roleOnlyTables")
+    logical_id: constr(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,99}$") = Field(
+        ..., alias="logicalId"
     )
     """
-    Tables only someone with a role on them, or the table's admins, may use. Without it, anyone the table is shared with who has no role sees every row. A deploy turns this on, never off.
+    Stable id of a construct, unique in the project. Deploys match resources on it.
     """
+    name: str
+    """
+    The team's name in the company, unique there without regard to case (after trimming). TEAM principals ({type: TEAM, name}) name it, also from before it is declared.
+    """
+    description: str | None = None
+    """
+    What the team is for. Absent leaves the description as it is.
+    """
+    managed_by: constr(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,99}$") | None = Field(
+        None, alias="managedBy"
+    )
+    """
+    logicalId of a project team (it may be this one, or one declared later) whose members also run this team: they add and remove its members and leads. Absent: the team is run by its leads (and by people with the company's Manage team permission, MANAGE_TEAM_MEMBERS).
+    """
+    leads: list[str] | None = None
+    """
+    Emails of company members who become the first leads of a team this deploy creates. Used only when the deploy creates the team; later deploys never change leads (the team's leads run that in the app). Each must already be a company member. A team the deploy creates needs leads, managedBy, or a directory rule with a leads side.
+    """
+    directory: ManifestV2TeamDirectory | None = None
 
 
 class ModelTurnRequest(BaseModel):
@@ -13196,71 +13253,29 @@ class InvokeToolActionConfig(BaseModel):
     )
 
 
-class ManifestV2(BaseModel):
-    """
-    What `build` writes to .autessa/manifest.json and the deploy API applies. A superset of the marketplace bundle manifest: the same resource definitions, each with a stable logicalId (cross-references between resources use logicalIds), plus apps pushed from source, permissions, firewall settings, per-stage variables and content-hashed files.
-    """
-
+class ManifestV2Permissions(BaseModel):
     model_config = ConfigDict(
         extra="allow",
         populate_by_name=True,
     )
-    schema_version: Literal[2] = Field(..., alias="schemaVersion")
-    project: str | None = None
+    grants: list[ManifestV2Grant] | None = None
+    roles: list[ManifestV2Role] | None = None
+    teams: list[ManifestV2Team] | None = None
     """
-    Project name (display only).
+    Company teams the project owns. Grants and roles name one as {type: TEAM, name}. An existing team with the same name the project doesn't own needs adopt. Removed from the project, a team the project made is deleted with prune; an adopted one is let go and stays.
     """
-    metadata: dict[str, Any] | None = None
-    """
-    Bundle metadata (name, description, author, tags...).
-    """
-    resources: Resources | None = None
-    resource_dependencies: (
-        dict[str, list[constr(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,99}$")]] | None
-    ) = Field(None, alias="resourceDependencies")
-    """
-    Extra ordering edges: logicalId -> logicalIds it needs first.
-    """
-    apps: list[ManifestV2App] | None = None
-    permissions: ManifestV2Permissions | None = None
-    firewall_policies: list[ManifestV2FirewallPolicy] | None = Field(
-        None, alias="firewallPolicies"
+    row_level_security: list[ManifestV2RowLevelSecurity] | None = Field(
+        None, alias="rowLevelSecurity"
     )
-    variables: dict[str, ManifestV2Variable] | None = None
+    api_key_scopes: list[ManifestV2ApiKeyScope] | None = Field(
+        None, alias="apiKeyScopes"
+    )
+    role_only_tables: list[constr(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,99}$")] | None = (
+        Field(None, alias="roleOnlyTables")
+    )
     """
-    Placeholders resolved per stage: {{name}} anywhere in resources, apps, permissions, firewallPolicies or metadata.
+    Tables only someone with a role on them, or the table's admins, may use. Without it, anyone the table is shared with who has no role sees every row. A deploy turns this on, never off.
     """
-    files: list[ManifestV2FileRef] | None = None
-
-
-class DeployPreviewRequest(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    manifest: ManifestV2
-    stage: str
-    prune: bool | None = False
-
-
-class DeployApplyRequest(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    manifest: ManifestV2
-    stage: str
-    prune: bool | None = False
-    idempotency_key: str = Field(..., alias="idempotencyKey")
-
-
-class DeployExportResponse(AutessaResponseDraft):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    manifest: ManifestV2 | None = None
-    files: list[File1] | None = None
 
 
 class AgentConversationDto(BaseModel):
@@ -13331,6 +13346,73 @@ class ClientGetConversationResponse(BaseModel):
     errors: list[str] | None = None
     exception: AutessaResponseDraft | None = None
     session_token: str | None = Field(None, alias="sessionToken")
+
+
+class ManifestV2(BaseModel):
+    """
+    What `build` writes to .autessa/manifest.json and the deploy API applies. A superset of the marketplace bundle manifest: the same resource definitions, each with a stable logicalId (cross-references between resources use logicalIds), plus apps pushed from source, permissions, firewall settings, per-stage variables and content-hashed files.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    schema_version: Literal[2] = Field(..., alias="schemaVersion")
+    project: str | None = None
+    """
+    Project name (display only).
+    """
+    metadata: dict[str, Any] | None = None
+    """
+    Bundle metadata (name, description, author, tags...).
+    """
+    resources: Resources | None = None
+    resource_dependencies: (
+        dict[str, list[constr(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,99}$")]] | None
+    ) = Field(None, alias="resourceDependencies")
+    """
+    Extra ordering edges: logicalId -> logicalIds it needs first.
+    """
+    apps: list[ManifestV2App] | None = None
+    permissions: ManifestV2Permissions | None = None
+    firewall_policies: list[ManifestV2FirewallPolicy] | None = Field(
+        None, alias="firewallPolicies"
+    )
+    variables: dict[str, ManifestV2Variable] | None = None
+    """
+    Placeholders resolved per stage: {{name}} anywhere in resources, apps, permissions, firewallPolicies or metadata.
+    """
+    files: list[ManifestV2FileRef] | None = None
+
+
+class DeployPreviewRequest(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    manifest: ManifestV2
+    stage: str
+    prune: bool | None = False
+
+
+class DeployApplyRequest(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    manifest: ManifestV2
+    stage: str
+    prune: bool | None = False
+    idempotency_key: str = Field(..., alias="idempotencyKey")
+
+
+class DeployExportResponse(AutessaResponseDraft):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    manifest: ManifestV2 | None = None
+    files: list[File1] | None = None
 
 
 class AutessaDbSchema(BaseModel):

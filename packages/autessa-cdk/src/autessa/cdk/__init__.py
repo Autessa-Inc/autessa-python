@@ -4,9 +4,10 @@
 test them locally, then deploy them to one or many tenants with ``autessa-cdk``.
 """
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 from .constructs import (  # noqa: E402
+    APP_CAPABILITIES,
     LEVELS,
     Agent,
     AnalyticsColumn,
@@ -46,6 +47,7 @@ from .constructs import (  # noqa: E402
     save_method_link_tool,
     Project,
     Role,
+    Team,
     RowLevelSecurity,
     ScheduledEvent,
     SecretRef,
@@ -58,6 +60,7 @@ from .constructs import (  # noqa: E402
     company,
     company_role,
     group,
+    team,
     member,
 )
 from .deploy import (  # noqa: E402
@@ -141,6 +144,7 @@ __all__ = [
     "FirewallPolicy",
     "SecretRef",
     "Role",
+    "Team",
     "Grant",
     "RowLevelSecurity",
     "ApiKeyScope",
@@ -148,8 +152,10 @@ __all__ = [
     "company",
     "company_role",
     "group",
+    "team",
     "member",
     "LEVELS",
+    "APP_CAPABILITIES",
     "ConstructError",
     "DeployClient",
     "DeploySource",
