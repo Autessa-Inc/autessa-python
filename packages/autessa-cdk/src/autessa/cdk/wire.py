@@ -46,6 +46,7 @@ RESOURCE_KINDS = (
     "notifyTargets",
     "metrics",
     "alarms",
+    "archives",
 )
 
 _PRINCIPAL_TYPES = {"ROLE": "ROLE", "GROUP": "TEAM", "TEAM": "TEAM", "MEMBER": "USER", "USER": "USER", "COMPANY": "COMPANY"}

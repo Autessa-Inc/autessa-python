@@ -2,6 +2,10 @@
 
 All notable changes to this package are listed here. This project uses semantic versioning.
 
+## 0.4.2
+
+- The generated models follow the current API: archives (`ManifestV2_archive`, `resources.archives`).
+
 ## 0.4.1
 
 - Signed requests (optional): `request_signing_key` (or `AUTESSA_REQUEST_SIGNING_KEY`) signs every request with a `sig-b1` key (RFC 9421, ECDSA P-256 and ML-DSA-44), with the new `signing` extra. Without one, nothing changes.

@@ -4,7 +4,7 @@
 test them locally, then deploy them to one or many tenants with ``autessa-cdk``.
 """
 
-__version__ = "0.4.1"
+__version__ = "0.4.2"
 
 from .constructs import (  # noqa: E402
     APP_CAPABILITIES,
@@ -32,6 +32,7 @@ from .constructs import (  # noqa: E402
     WorkQueue,
     LiveCount,
     ChangeLog,
+    Archive,
     BucketFeed,
     Check,
     UploadTable,
@@ -128,6 +129,7 @@ __all__ = [
     "UpgradeStep",
     "LiveCount",
     "ChangeLog",
+    "Archive",
     "BucketFeed",
     "Check",
     "UploadTable",

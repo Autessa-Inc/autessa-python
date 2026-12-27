@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import math
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -70,6 +71,7 @@ __all__ = [
     "UpgradeStep",
     "LiveCount",
     "ChangeLog",
+    "Archive",
     "BucketFeed",
     "Check",
     "UploadTable",
@@ -2048,6 +2050,76 @@ class ChangeLog(Construct):
 
     def _body(self) -> dict[str, Any]:
         return {"table": _ref(self.table), "columns": self.columns}
+
+
+class Archive(Construct):
+    """Copies a table (append-only) or a change log into an analytics table as rows are added, once each.
+
+    The analytics table keeps ``hot_days`` days queryable and archives each older day for ``archive_years`` years under
+    ``lock``. A masked column is never copied. One per analytics table.
+
+    Args:
+        table: The append-only table to copy. Give this or ``change_log``.
+        change_log: The change log to copy.
+        analytics_table: Partitioned by DAY of ``created_at`` (a table: with ``id``, ``created_at`` and some of the table's
+            columns) or of ``at`` (a change log: with ``entry_id``, ``at`` and any of ``tx``, ``row_id``, ``op``,
+            ``before``, ``after``, ``actor``).
+        hot_days: Days kept queryable in the analytics table.
+        archive_years: Years each older day is kept in the archive, 1 to 99.
+        lock: ``GOVERNANCE`` (the default), ``COMPLIANCE`` (nobody can delete early, or weaken it) or ``NONE``.
+        partition_by: Only ``day``.
+    """
+
+    kind = "Archive"
+    collection = "archives"
+
+    def __init__(
+        self,
+        project: Project,
+        logical_id: str,
+        *,
+        analytics_table: Any,
+        hot_days: int,
+        archive_years: int,
+        table: Any = None,
+        change_log: Any = None,
+        lock: str | None = None,
+        partition_by: str | None = None,
+    ) -> None:
+        def fail(why: str) -> ConstructError:
+            return ConstructError(f"Archive {logical_id} {why}")
+
+        if (table is None) == (change_log is None):
+            raise fail("needs a source: a table or a change_log, not both.")
+        if not analytics_table:
+            raise fail("needs an analytics_table.")
+        if partition_by is not None and partition_by != "day":
+            raise fail("is partitioned by day.")
+        if not isinstance(hot_days, int) or isinstance(hot_days, bool) or hot_days < 1:
+            raise fail("needs hot_days, a whole number of 1 or more.")
+        if not isinstance(archive_years, int) or isinstance(archive_years, bool) or not 1 <= archive_years <= 99:
+            raise fail("needs archive_years, from 1 to 99.")
+        if hot_days + math.ceil(365.25 * archive_years) > 36500:
+            raise fail("keeps at most 36500 days in all.")
+        if lock is not None and lock not in ("GOVERNANCE", "COMPLIANCE", "NONE"):
+            raise fail("has lock GOVERNANCE, COMPLIANCE or NONE.")
+        super().__init__(project, logical_id)
+        self.table, self.change_log, self.analytics_table = table, change_log, analytics_table
+        self.hot_days, self.archive_years, self.lock, self.partition_by = hot_days, archive_years, lock, partition_by
+
+    def dependencies(self) -> list[str]:
+        return [str(_ref(self.table if self.table is not None else self.change_log)), str(_ref(self.analytics_table))]
+
+    def _body(self) -> dict[str, Any]:
+        source = {"table": _ref(self.table)} if self.table is not None else {"changeLog": _ref(self.change_log)}
+        return {
+            "source": source,
+            "analyticsTable": _ref(self.analytics_table),
+            "partitionBy": self.partition_by,
+            "hotDays": self.hot_days,
+            "archiveYears": self.archive_years,
+            "lock": self.lock,
+        }
 
 
 class BucketFeed(Construct):

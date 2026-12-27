@@ -2,6 +2,10 @@
 
 All notable changes to this package are listed here. This project uses semantic versioning.
 
+## 0.4.2
+
+- New `Archive`: `Archive(project, "audit", table=events, analytics_table=events_archive, hot_days=90, archive_years=7, lock="COMPLIANCE")` writes `resources.archives`, copying an append-only table (`table=`) or a change log (`change_log=`) into an analytics table as rows arrive. The analytics table keeps `hot_days` days queryable and archives each older day for `archive_years` years (1 to 99) under a storage lock: `GOVERNANCE` (the default), `COMPLIANCE` (nobody can delete early, or weaken it) or `NONE`. Masked columns are never copied. The build checks that the source and the analytics table are in the project and allows one archive per analytics table. A grant can't name an archive, because archives have no sharing. The ManifestV2 schema copy matches the platform's.
+
 ## 0.4.1
 
 - New `RowShares` and `ROW_SHARED`: `Table(row_shares=RowShares(group=, group_column=))` writes `schema.rowShares`, so rows can be shared with people, teams or the whole company, one by one or by share group (every row whose `group_column` holds one key, in every table naming the group). A role with `predicate=ROW_SHARED` sees only the rows shared with each person. The construct refuses a group name the platform would, a group column that is missing, masked or not SHORT_TEXT/LONG_TEXT/INTEGER, and `ROW_SHARED` on a table without `row_shares`.

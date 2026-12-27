@@ -74,6 +74,7 @@ _TABLE, _QUEUE, _TOOL = ("tables", "table"), ("workQueues", "work queue"), ("too
 _KIND_REFS = {
     "liveCounts": {"table": _TABLE},
     "changeLogs": {"table": _TABLE},
+    "archives": {"analyticsTable": _TABLE},
     "bucketFeeds": {"queue": _QUEUE, "tool": _TOOL, "fileTools": _TOOL, "connectionTools": _TOOL},
     "checks": {"queue": _QUEUE, "tool": _TOOL},
     "uploadTables": {"table": _TABLE, "queue": _QUEUE, "tool": _TOOL},
@@ -357,6 +358,16 @@ def _check_refs(frag: Mapping[str, Any], ids: Mapping[str, str]) -> None:
                 for ref in value if isinstance(value, list) else [value]:
                     if ref is not None and ids.get(str(ref)) != wanted:
                         problems.append(f"{entry['logicalId']}.{field_name} points to {ref!r}, which is not a project {called}")
+    for archive in (frag.get("resources") or {}).get("archives") or []:
+        source = archive.get("source") or {}
+        if "table" in source and ids.get(str(source["table"])) != "tables":
+            problems.append(f"{archive['logicalId']}.source.table points to {source['table']!r}, which is not a project table")
+        if "changeLog" in source and ids.get(str(source["changeLog"])) != "changeLogs":
+            problems.append(
+                f"{archive['logicalId']}.source.changeLog points to {source['changeLog']!r}, which is not a project change log")
+    into = [a.get("analyticsTable") for a in (frag.get("resources") or {}).get("archives") or []]
+    for twice in sorted({str(t) for t in into if into.count(t) > 1}):
+        problems.append(f"Two archives copy into the table {twice!r}")
     for kind, called in (("changeLogs", "change logs"), ("uploadTables", "upload tables")):
         tables = [e.get("table") for e in (frag.get("resources") or {}).get(kind) or []]
         for twice in sorted({str(t) for t in tables if tables.count(t) > 1}):
@@ -606,7 +617,7 @@ def work_queue_grant_refusal(logical_id: str) -> str:
 #: Resource kinds that have no sharing, so no grant may name them.
 _UNSHARED_KINDS = (
     "content", "upgradeSteps", "liveCounts", "changeLogs", "bucketFeeds", "checks", "uploadTables", "notifyTargets",
-    "metrics", "alarms",
+    "metrics", "alarms", "archives",
 )
 _SECRET_GRANT_LEVELS = (
     "Secrets are shared for use: give USE, or REVEAL on a secret marked revealable. Manage a secret in Autessa."

@@ -38,6 +38,7 @@ match things up, so keep it stable. Renaming it means delete and re-create.
 | `UpgradeStep(tool=, background=, new_tenants=, required=)` | A change to existing data that runs once per tenant after the deploy, a page at a time. `required=True`: queues take no new work until it is done. |
 | `LiveCount(table=, columns=)` | Counts of a table's rows, kept current. |
 | `ChangeLog(table=, columns=)` | Every change to these columns: old and new value, who and when. |
+| `Archive(table= or change_log=, analytics_table=, hot_days=, archive_years=, lock=)` | Copies the rows into an analytics table as they are added, keeps `hot_days` days queryable and archives older days for `archive_years` years under the lock. |
 | `BucketFeed(queue=, tool=, connection_tools=)` | What to do with files that arrive in a bucket the company connects. |
 | `Check(queue=, tool=, every_seconds=)` | A tool that runs again and again to find and fix stuck work. |
 | `UploadTable(table=, queue=, tool=, upload_keys_only=, own_events=, upload_keys=)` | A table files are uploaded into. `upload_keys=UploadKeys(managed_by=, acts_as=)` lets the company make its own keys for it (see [Upload keys](#upload-keys)). |

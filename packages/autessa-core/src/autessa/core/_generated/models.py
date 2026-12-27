@@ -8624,6 +8624,61 @@ class ManifestV2BucketFeed(BaseModel):
     timeout_seconds: conint(ge=1, le=43200) | None = Field(None, alias="timeoutSeconds")
 
 
+class Source3(BaseModel):
+    """
+    Exactly one of table or changeLog.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    table: constr(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,99}$") | None = None
+    """
+    Stable id of a construct, unique in the project. Deploys match resources on it.
+    """
+    change_log: constr(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,99}$") | None = Field(
+        None, alias="changeLog"
+    )
+    """
+    Stable id of a construct, unique in the project. Deploys match resources on it.
+    """
+
+
+class ManifestV2Archive(BaseModel):
+    """
+    Copies a project table (appendOnly) or a project change log into a project analytics table as rows are added, once each, then keeps hotDays days in the table and archives each older day for archiveYears years under the lock. A masked column is never copied; a change log copies that it changed, not its value. The analytics table is partitioned by DAY of created_at (a table) or at (a change log). One per analytics table.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    logical_id: constr(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,99}$") = Field(
+        ..., alias="logicalId"
+    )
+    """
+    Stable id of a construct, unique in the project. Deploys match resources on it.
+    """
+    source: Source3
+    """
+    Exactly one of table or changeLog.
+    """
+    analytics_table: constr(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,99}$") = Field(
+        ..., alias="analyticsTable"
+    )
+    """
+    Stable id of a construct, unique in the project. Deploys match resources on it.
+    """
+    partition_by: Literal["day"] | None = Field("day", alias="partitionBy")
+    hot_days: conint(ge=1) = Field(..., alias="hotDays")
+    archive_years: conint(ge=1, le=99) = Field(..., alias="archiveYears")
+    lock: Literal["GOVERNANCE", "COMPLIANCE", "NONE"] | None = "GOVERNANCE"
+    """
+    GOVERNANCE: archived days can't be deleted early without a governance bypass. COMPLIANCE: by anyone, and the lock can't be weakened or shortened. NONE: no storage lock.
+    """
+
+
 class ManifestV2ChangeLog(BaseModel):
     """
     Keeps every change to these columns of a project table: the old and new value, who and when, written together with the change. Entries can't be edited or deleted, and they are sealed so that tampering shows. A masked column's changes are kept without its value. One per table.
@@ -13038,6 +13093,7 @@ class Resources(BaseModel):
     """
     live_counts: list[ManifestV2LiveCount] | None = Field(None, alias="liveCounts")
     change_logs: list[ManifestV2ChangeLog] | None = Field(None, alias="changeLogs")
+    archives: list[ManifestV2Archive] | None = None
     bucket_feeds: list[ManifestV2BucketFeed] | None = Field(None, alias="bucketFeeds")
     checks: list[ManifestV2Check] | None = None
     upload_tables: list[ManifestV2UploadTable] | None = Field(
