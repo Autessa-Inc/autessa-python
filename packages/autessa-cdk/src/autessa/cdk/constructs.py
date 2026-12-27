@@ -42,6 +42,8 @@ __all__ = [
     "Construct",
     "Column",
     "Table",
+    "RowShares",
+    "ROW_SHARED",
     "AnalyticsColumn",
     "AnalyticsField",
     "AnalyticsTable",
@@ -90,6 +92,7 @@ __all__ = [
     "member",
     "company",
     "ConstructError",
+    "GRANT_LEVELS",
     "LEVELS",
     "APP_CAPABILITIES",
 ]
@@ -97,6 +100,9 @@ __all__ = [
 LOGICAL_ID = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,127}$")
 #: Access levels, narrowest first.
 LEVELS = ("VIEW", "USE", "EDIT", "ADMIN")
+#: What a :class:`Grant` may give: :data:`LEVELS`, and ``REVEAL`` on a :class:`SecretRef` (only on a secret marked
+#: revealable). A grant on a SecretRef or AppKey is use-only: ``VIEW`` or ``USE`` give Use.
+GRANT_LEVELS = (*LEVELS, "REVEAL")
 
 #: Every app capability. PERSONAL_CONNECTIONS: connect the person's own accounts (needs no approval). CONNECTORS:
 #: manage connectors. CONTENT: build and publish tools and agents. AUTOMATIONS: set up automations. SHARING: share or
@@ -122,6 +128,7 @@ ColumnType = Literal[
     "DATETIME",
 ]
 Level = Literal["VIEW", "USE", "EDIT", "ADMIN"]
+GrantLevel = Literal["VIEW", "USE", "EDIT", "ADMIN", "REVEAL"]
 AnalyticsTypeName = Literal[
     "STRING",
     "LONG",
@@ -411,6 +418,54 @@ class Column:
 _BUILT_IN_COLUMNS = {"id", "created_at", "updated_at"}
 
 
+_SHARE_GROUP_NAME = re.compile(r"^[a-z0-9][a-z0-9_.:-]{0,99}$")
+
+#: The row predicate for "the rows shared with this person" (the table needs ``row_shares``).
+ROW_SHARED: Mapping[str, Any] = {"kind": "ROW_SHARE"}
+
+
+@dataclass
+class RowShares:
+    """Row sharing for a table: rows can be shared with people, teams or the whole company
+    (``autessa.autessadb.shares``).
+
+    With ``group`` and ``group_column``, the row whose ``group_column`` holds K is in share group (``group``, K):
+    sharing the group shares every such row, in every table naming the same group, including rows added later. A new
+    row is shared with whoever wrote it (a new group is claimed by its first writer). A role limits the table to the
+    rows shared with each person with ``predicate=ROW_SHARED``. Set when the table is created; a deploy can't change it.
+    """
+
+    #: The share group, such as ``myapp:request``: 1-100 of a-z, 0-9, ``_``, ``-``, ``.``, ``:``.
+    group: str | None = None
+    #: The indexed SHORT_TEXT column holding each row's group key (not masked).
+    group_column: str | None = None
+
+    def check(self, table: str, columns: Sequence[Column]) -> None:
+        if (self.group is None) != (self.group_column is None):
+            raise ConstructError(f"Table {table}: row_shares needs both group and group_column, or neither.")
+        if self.group is not None and not _SHARE_GROUP_NAME.match(self.group):
+            raise ConstructError(
+                f'Table {table}: row_shares group "{self.group}" must be 1-100 of a-z, 0-9, \'_\', \'-\', \'.\' or \':\', '
+                "starting with a letter or digit."
+            )
+        if self.group_column is not None:
+            col = next((c for c in columns if c.name == self.group_column), None)
+            if col is None:
+                raise ConstructError(f'Table {table}: row_shares group_column "{self.group_column}" is not a column.')
+            if col.type != "SHORT_TEXT":
+                raise ConstructError(f'Table {table}: row_shares group_column "{self.group_column}" must be SHORT_TEXT.')
+            if col.masked:
+                raise ConstructError(
+                    f'Table {table}: row_shares group_column "{self.group_column}" can\'t be masked: it holds the group\'s id.'
+                )
+            # The share check finds a group's rows through this index, so it stays a lookup on a table of any size.
+            if not col.indexed:
+                raise ConstructError(f'Table {table}: row_shares group_column "{self.group_column}" must be indexed.')
+
+    def to_manifest(self) -> dict[str, Any]:
+        return _drop_none({"group": self.group, "groupColumn": self.group_column})
+
+
 class Table(Construct):
     """An AutessaDB table.
 
@@ -424,6 +479,7 @@ class Table(Construct):
             (see :class:`RowLevelSecurity`; you can also create those directly).
         role_only: Only someone with a role on it, or its admins, may use this table. Without it, anyone the table
             is shared with who has no role sees every row. A deploy turns this on, never off.
+        row_shares: Row sharing (see :class:`RowShares`).
     """
 
     kind = "Table"
@@ -444,6 +500,7 @@ class Table(Construct):
         role_only: bool = False,
         tags: Sequence[str] | None = None,
         append_only: bool | None = None,
+        row_shares: RowShares | None = None,
     ) -> None:
         seen: set[str] = set()
         for c in columns:
@@ -454,6 +511,9 @@ class Table(Construct):
         self.role_only = role_only
         self.tags = list(tags or [])
         self.append_only = append_only
+        self.row_shares = row_shares
+        if row_shares is not None:
+            row_shares.check(logical_id, columns)
         self.name = name or logical_id
         self.columns = list(columns)
         self.indexes = [dict(i) for i in indexes or []]
@@ -495,6 +555,7 @@ class Table(Construct):
             "vectorize": self.vectorize,
             "tags": self.tags,
             "appendOnly": self.append_only,
+            "rowShares": self.row_shares.to_manifest() if self.row_shares is not None else None,
             "seedData": self.seed_data,
         }
 
@@ -2438,6 +2499,10 @@ class Content(Construct):
             merges each new version. ``UPDATE_UNLESS_EDITED``: follows the project until the tenant edits it.
             ``REPLACE``: always the project's value. ``ADD``: set when the row is added, then never touched.
         columns: A column's own policy, where it differs.
+        when_added_later: Values written instead of the shipped ones when a deploy adds a row to a tenant that
+            already has this content, such as ``{"enabled": False, "review_state": "NEW"}`` so a new rule arrives
+            switched off. A first deploy writes the shipped values. A column the rows also have takes policy ``ADD``;
+            one only named here needs no policy. Written as ``whenAddedLater``.
     """
 
     kind = "Content"
@@ -2454,6 +2519,7 @@ class Content(Construct):
         rows: Sequence[Mapping[str, Any]] | None = None,
         policy: ContentPolicy | None = None,
         columns: Mapping[str, ContentPolicy] | None = None,
+        when_added_later: Mapping[str, Any] | None = None,
     ) -> None:
         if not table:
             raise ConstructError(f"Content {logical_id} needs a table.")
@@ -2466,10 +2532,13 @@ class Content(Construct):
                 raise ConstructError(f"Content {logical_id}: {p!r} is not a policy. Use {', '.join(_CONTENT_POLICIES)}.")
         if key in (columns or {}):
             raise ConstructError(f"Content {logical_id}: the key column {key!r} never changes, so it takes no policy.")
+        if when_added_later is not None:
+            _content_when_added_later(f"Content {logical_id}", key, rows, policy, columns, when_added_later)
         super().__init__(project, logical_id)
         self.table, self.key = table, key
         self.source, self.rows = source, None if rows is None else [dict(r) for r in rows]
         self.policy, self.columns = policy, dict(columns or {})
+        self.when_added_later = None if when_added_later is None else dict(when_added_later)
 
     def dependencies(self) -> list[str]:
         return [str(_ref(self.table))]
@@ -2482,7 +2551,31 @@ class Content(Construct):
             "columns": self.columns,
             "source": self.source,
             "rows": self.rows,
+            "whenAddedLater": self.when_added_later,
         }
+
+
+def _content_when_added_later(
+    where: str,
+    key: str,
+    rows: Sequence[Mapping[str, Any]] | None,
+    policy: str | None,
+    columns: Mapping[str, str] | None,
+    later: Any,
+) -> None:
+    """The checks a deploy makes on ``whenAddedLater``: an object, not the key, and every column the rows also have
+    takes policy ADD. Rows in a ``source`` file aren't read here; the deploy preview checks those."""
+    if not isinstance(later, Mapping):
+        raise ConstructError(f"{where}: whenAddedLater is an object, column to value.")
+    shipped = {c for r in (rows or []) for c in r}
+    for column in later:
+        if column == key:
+            raise ConstructError(f'{where}: whenAddedLater can\'t set the key column "{key}"; it never changes.')
+        p = (columns or {}).get(column) or policy or "OFFER"
+        if column in shipped and p != "ADD":
+            raise ConstructError(
+                f'{where}: whenAddedLater sets "{column}", whose policy is {p}. A column the rows also have takes policy ADD.'
+            )
 
 
 class SecretRef(Construct):
@@ -2707,14 +2800,19 @@ class Grant(Construct):
         principal: ``company_role("name")``, ``team(t)`` (a project :class:`Team`), ``group("name")`` (a company team),
             ``member("{{ownerEmail}}")`` or ``company()``.
         resource: The resource (a construct or its logical id).
-        level: ``VIEW``, ``USE``, ``EDIT`` or ``ADMIN`` (narrowest to widest).
+        level: ``VIEW``, ``USE``, ``EDIT`` or ``ADMIN`` (narrowest to widest). A grant on a :class:`SecretRef` or
+            :class:`AppKey` is use-only: ``VIEW`` or ``USE`` give Use; a SecretRef may also be given ``REVEAL`` (only on
+            a secret marked revealable). ``REVEAL`` is refused on every other kind.
+
+    A grant may name a type, SecretRef, AppKey, PhoneNumber or WorkQueue as well as tables, tools, agents, managers,
+    MCP servers, webhooks and apps. It is applied after its resource, and the project team it names, exist.
     """
 
     kind = "Grant"
     collection = "grants"
     section = "permissions"
 
-    def __init__(self, project: Project, logical_id: str, *, principal: Any, resource: Any, level: Level) -> None:
+    def __init__(self, project: Project, logical_id: str, *, principal: Any, resource: Any, level: GrantLevel) -> None:
         if isinstance(principal, Role):
             raise ConstructError(
                 f"Grant {logical_id}: a Role controls which table rows people see, so it can't be given access to "
@@ -2726,8 +2824,8 @@ class Grant(Construct):
             raise ConstructError(
                 f"Grant {logical_id}: principal must be company_role(...), team(...), group(...), member(...) or company()."
             )
-        if level not in LEVELS:
-            raise ConstructError(f"Grant {logical_id}: level must be one of {', '.join(LEVELS)}.")
+        if level not in GRANT_LEVELS:
+            raise ConstructError(f"Grant {logical_id}: level must be one of {', '.join(GRANT_LEVELS)}.")
         super().__init__(project, logical_id)
         self.principal = principal
         self.resource, self.level = resource, level
@@ -2839,6 +2937,10 @@ class RowLevelSecurity(Construct):
             self._check_columns(table)
 
     def _check_columns(self, table: Table) -> None:
+        if (self.predicate or {}).get("kind") == "ROW_SHARE" and table.row_shares is None:
+            raise ConstructError(
+                f'Table {table.logical_id}: row-level security "{self.logical_id}" uses ROW_SHARED, so the table needs row_shares.'
+            )
         names = {c.name for c in table.columns} | _BUILT_IN_COLUMNS
         for entry in self.column_rules:
             if entry["columnName"] not in names:

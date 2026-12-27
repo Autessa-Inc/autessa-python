@@ -4,3 +4,6 @@ packages/autessa-cdk/src/autessa/cdk/_harness/** -text
 # The shared firewall cases are private: they never leave this repo.
 packages/autessa-firewall/tests/scenarios export-ignore
 packages/autessa-firewall/tests/test_scenarios.py export-ignore
+
+# Cross-language vectors: hashed byte for byte, never line-ending converted.
+packages/autessa-core/tests/vectors/*.json -text

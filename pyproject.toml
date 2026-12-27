@@ -32,7 +32,7 @@ autessa-cdk = { workspace = true }
 
 [dependency-groups]
 dev = [
-  "autessa-core",
+  "autessa-core[signing]",
   "autessa-firewall[testing]",
   "autessa-redact",
   "autessa-rag",

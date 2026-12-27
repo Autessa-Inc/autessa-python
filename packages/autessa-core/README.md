@@ -59,11 +59,39 @@ data = client.request("GET", "/clients/aaf/events", params={"limit": 5})
 | `headers` | Extra headers on every request, over the ones in `AUTESSA_EXTRA_HEADERS` (a JSON object, like `{"X-Example": "value"}`) |
 | `timeout` | 30 seconds |
 | `max_attempts` | 5 (retries on 429, 502, 503, 504 and network errors; honors `Retry-After`) |
+| `request_signing_key` | `AUTESSA_REQUEST_SIGNING_KEY`, else none: see [Signed requests](#signed-requests-optional) |
 
 - The key goes in `Authorization` as-is (no `Bearer`).
 - Every POST gets an `Idempotency-Key`. Requests without one are never retried.
 - Table, Drive and agent calls name the table or agent they act on, taken from the body's `tableId` or `agentId`.
 - `AsyncAutessaClient` is the asyncio twin.
+
+## Signed requests (optional)
+
+An API key sent on its own works like a password: anyone who sees it can use it. With a request signing key, the client also signs every request (RFC 9421 HTTP Message Signatures, with both an ECDSA P-256 and a post-quantum ML-DSA-44 signature), so a copied key alone is not enough, and a request changed on the way is refused.
+
+```bash
+pip install "autessa-core[signing]"   # adds cryptography 50 or later
+```
+
+1. Make a key and keep its file private, like a password:
+
+   ```python
+   from pathlib import Path
+   from autessa.core import generate_request_signing_key
+
+   key = generate_request_signing_key()
+   path = Path("autessa-signing-key.json")
+   path.write_text(key.to_json())
+   path.chmod(0o600)
+   print(key.label(), key.public_key_base64())
+   ```
+
+2. Register its public key for your API key, as the key's owner: `autessa api-keys signing-key --api-key-id <apiKeyId> --public-key <base64>`. The CLI can also make the key file: `autessa signing-key generate --out <file>` writes it and prints the public key to register.
+
+3. Give the client the key: `AutessaClient(request_signing_key="autessa-signing-key.json")`, or set `AUTESSA_REQUEST_SIGNING_KEY` to the file's path or its JSON. Every package built on the client then signs (`Firewall(request_signing_key=...)` and so on).
+
+Each request then carries `Content-Digest`, `Autessa-Session`, `Signature-Input` and `Signature` headers; every attempt, retries included, is signed afresh. Without a signing key nothing changes, and unsigned API keys keep working. Once a key has a registered signing key, every request with it should be signed: Autessa logs the ones that aren't while this rolls out, and will refuse them after notice. A key that can't be read raises `ConfigError` with code `INVALID_SIGNING_KEY` when the client is made, before anything is sent.
 
 ## Errors
 

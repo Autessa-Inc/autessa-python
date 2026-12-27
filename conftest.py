@@ -33,7 +33,8 @@ def sleeps(monkeypatch: pytest.MonkeyPatch) -> list[float]:
 
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in ("AUTESSA_API_KEY", "AUTESSA_BASE_URL", "AUTESSA_DEPLOY_KEY", "AUTESSA_SESSION_SECRET"):
+    for name in ("AUTESSA_API_KEY", "AUTESSA_BASE_URL", "AUTESSA_DEPLOY_KEY", "AUTESSA_SESSION_SECRET",
+                 "AUTESSA_REQUEST_SIGNING_KEY"):
         monkeypatch.delenv(name, raising=False)
 
 

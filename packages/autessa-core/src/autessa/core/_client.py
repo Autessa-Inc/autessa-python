@@ -17,6 +17,7 @@ import httpx
 from pydantic import BaseModel
 
 from ._extra_headers import merge_headers, resolve_extra_headers
+from .request_signing import RequestSigningKey, resolve_request_signing_key, sign_httpx_request
 from ._version import __version__
 from .errors import (
     AutessaConnectionError,
@@ -74,6 +75,7 @@ class _Base:
         headers: Mapping[str, str] | None = None,
         feature: str = "core",
         api_key_env: str = "AUTESSA_API_KEY",
+        request_signing_key: RequestSigningKey | str | os.PathLike[str] | None = None,
     ) -> None:
         key = api_key if api_key is not None else os.environ.get(api_key_env)
         if not key:
@@ -92,6 +94,7 @@ class _Base:
         self.backoff_max = backoff_max
         self.feature = feature
         self._extra_headers = resolve_extra_headers(headers)
+        self._signing_key = resolve_request_signing_key(request_signing_key)
 
     # -- request building -------------------------------------------------
 
@@ -205,6 +208,12 @@ class AutessaClient(_Base):
             (a JSON object of names to values); for the same header, this option
             wins. They can't set ``Authorization`` or the headers the client sets
             for each request, such as ``Content-Type``.
+        request_signing_key: Signs every request with this ``sig-b1`` key (RFC 9421, Autessa
+            Identity "Request signatures"): the key's JSON text, the path of a file
+            holding it, or a ``RequestSigningKey``. Defaults to the
+            ``AUTESSA_REQUEST_SIGNING_KEY`` environment variable. Unset, requests are
+            sent exactly as before. Register the key's public key for your API key first
+            (``autessa api-keys signing-key``). Needs the ``signing`` extra.
         http_client: An ``httpx.Client`` to use instead of making one.
     """
 
@@ -267,9 +276,15 @@ class AutessaClient(_Base):
         while True:
             attempt += 1
             try:
-                response = self._http.request(
-                    method, url, headers=hdrs, timeout=timeout or self.timeout, **kwargs
-                )
+                if self._signing_key is not None and auth:
+                    # Signed per attempt (fresh nonce and time), over the exact bytes sent.
+                    req = self._http.build_request(method, url, headers=hdrs, timeout=timeout or self.timeout, **kwargs)
+                    sign_httpx_request(self._signing_key, req)
+                    response = self._http.send(req)
+                else:
+                    response = self._http.request(
+                        method, url, headers=hdrs, timeout=timeout or self.timeout, **kwargs
+                    )
             except httpx.TransportError as exc:
                 if retriable and attempt < self.max_attempts:
                     self._sleep(self._delay(attempt, None))
@@ -386,9 +401,16 @@ class AsyncAutessaClient(_Base):
         while True:
             attempt += 1
             try:
-                response = await self._http.request(
-                    method, url, headers=hdrs, timeout=timeout or self.timeout, **kwargs
-                )
+                if self._signing_key is not None and auth:
+                    # Signed per attempt (fresh nonce and time), over the exact bytes sent.
+                    req = self._http.build_request(method, url, headers=hdrs, timeout=timeout or self.timeout, **kwargs)
+                    await req.aread()
+                    sign_httpx_request(self._signing_key, req)
+                    response = await self._http.send(req)
+                else:
+                    response = await self._http.request(
+                        method, url, headers=hdrs, timeout=timeout or self.timeout, **kwargs
+                    )
             except httpx.TransportError as exc:
                 if retriable and attempt < self.max_attempts:
                     await self._sleep(self._delay(attempt, None))

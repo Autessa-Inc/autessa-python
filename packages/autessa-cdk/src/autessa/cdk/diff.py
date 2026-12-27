@@ -24,7 +24,7 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
-from .constructs import LEVELS
+from .constructs import GRANT_LEVELS
 
 __all__ = [
     "format_diff",
@@ -60,8 +60,9 @@ def _paint(text: str, code: str, color: bool) -> str:
 def _level_rank(value: Any) -> int:
     if isinstance(value, Mapping):
         value = value.get("level")
-    if isinstance(value, str) and value.upper() in LEVELS:
-        return LEVELS.index(value.upper()) + 1
+    # REVEAL (a secret's value seen, not only used) ranks above the rest.
+    if isinstance(value, str) and value.upper() in GRANT_LEVELS:
+        return GRANT_LEVELS.index(value.upper()) + 1
     return 0
 
 
@@ -69,7 +70,7 @@ def widens(change: Mapping[str, Any]) -> bool:
     """True if a change gives more access than before.
 
     Trusts the server's ``widens`` flag, and also checks the levels itself:
-    a new grant, or a level that goes up (VIEW < USE < EDIT < ADMIN), widens.
+    a new grant, or a level that goes up (VIEW < USE < EDIT < ADMIN < REVEAL), widens.
     """
     perm = change.get("permission")
     if not isinstance(perm, Mapping):

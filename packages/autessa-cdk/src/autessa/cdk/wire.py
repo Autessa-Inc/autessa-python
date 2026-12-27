@@ -134,6 +134,7 @@ def _table(t: Mapping[str, Any], triggers: list[dict[str, Any]]) -> dict[str, An
             "indexes": t.get("indexes"),
             "tags": t.get("tags"),
             "appendOnly": t.get("appendOnly"),
+            "rowShares": t.get("rowShares"),
             "dbTriggers": [_trigger(x) for x in triggers] or None,
         }
     )

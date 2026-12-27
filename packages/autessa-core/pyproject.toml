@@ -29,6 +29,10 @@ dependencies = [
   "pydantic>=2.6,<3",
 ]
 
+[project.optional-dependencies]
+# Signed requests (request_signing_key): ECDSA P-256 and ML-DSA-44.
+signing = ["cryptography>=50"]
+
 [project.urls]
 Homepage = "https://docs.autessa.com"
 Repository = "https://github.com/Autessa-Inc/autessa-python"

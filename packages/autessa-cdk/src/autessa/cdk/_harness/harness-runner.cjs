@@ -11409,7 +11409,8 @@ function tableDefOf(raw, id) {
     name: String(schema.tableName ?? raw.name ?? raw.logicalId),
     columns,
     byName: new Map(columns.map((c) => [c.name, c])),
-    appendOnly: schema.appendOnly === true || raw.appendOnly === true
+    appendOnly: schema.appendOnly === true || raw.appendOnly === true,
+    ...schema.rowShares ? { rowShares: { group: schema.rowShares.group, groupColumn: schema.rowShares.groupColumn } } : {}
   };
 }
 function cellValue(c) {
@@ -11535,6 +11536,8 @@ function rowMatches(row, table, p) {
 function normalizePredicate(p, where) {
   if (p === null || p === void 0) return null;
   if (typeof p !== "object") throw new DbError(`${where}: a row predicate must be an object.`, "BAD_PREDICATE");
+  if (p.kind === "ROW_SHARE") return { whereGroups: [], rowShare: { keys: [] } };
+  if (p.kind !== void 0) throw new DbError(`${where}: row predicate kind "${String(p.kind)}" isn't one a project can use.`, "BAD_PREDICATE");
   if (p.whereGroups) return p.whereGroups.length ? p : null;
   if (p.column === void 0) throw new DbError(`${where}: a row predicate needs column and equals (or whereGroups).`, "BAD_PREDICATE");
   const condition = p.equals !== void 0 ? { columnName: p.column, operator: "EQUALS", value: p.equals } : { columnName: p.column, operator: String(p.operator ?? "EQUALS"), value: p.value };
@@ -11552,6 +11555,10 @@ var PLACEHOLDERS = {
   $CURRENT_CUSTOMAPP_USER_ID: (i) => i.appUserId
 };
 function bindPredicate(p, identity) {
+  if (p.rowShare) {
+    if (identity.kind !== "USER" || identity.isAppUser || !identity.id) return null;
+    return { ...p, rowShare: { keys: shareKeysOf(identity) } };
+  }
   let unbound = false;
   const bind = (v) => {
     if (Array.isArray(v)) return v.flatMap((x) => bind(x));
@@ -11569,12 +11576,16 @@ function bindPredicate(p, identity) {
   const whereGroups = p.whereGroups.map((g) => ({ ...g, conditions: (g.conditions ?? []).map((c) => ({ ...c, value: bind(c.value) })) }));
   return unbound ? null : { ...p, whereGroups };
 }
+function shareKeysOf(identity) {
+  return [`U:${identity.id}`, ...identity.teams.map((t) => `T:${t}`), "C:company"];
+}
 function resolveAccess(identity, policies) {
   const open = { exempt: false, denyAll: false, rows: null, columns: /* @__PURE__ */ new Map(), preImage: [], postImage: [], checked: false };
   if (identity.kind === "OWNER" || identity.kind === "SYSTEM") return { ...open, exempt: true };
   if (identity.kind === "ANONYMOUS") return { ...open, denyAll: true };
   if (!policies.length) return open;
   const access = { ...open, rows: [] };
+  if (identity.kind === "USER" && !identity.isAppUser && identity.id) access.writerKey = `U:${identity.id}`;
   let everyRow = false;
   for (const policy of policies) {
     if (policy.rowPredicate === null) {
@@ -11586,7 +11597,7 @@ function resolveAccess(identity, policies) {
   }
   if (everyRow) access.rows = null;
   else if (!access.rows.length) access.denyAll = true;
-  const rank = (v) => ["VISIBLE", "MASKED", "HIDDEN"].indexOf(v);
+  const rank = (v) => v === void 0 ? 0.5 : ["VISIBLE", "MASKED", "HIDDEN"].indexOf(v);
   for (const policy of policies) {
     for (const rule of policy.columnRules) {
       const prior = access.columns.get(rule.columnName);
@@ -11608,6 +11619,7 @@ function resolveAccess(identity, policies) {
     }
     if (policy.writeCheck !== "NONE") access.checked = true;
     const bound = bindPredicate(stored, identity);
+    if (bound?.rowShare) bound.rowShare = { ...bound.rowShare, write: true };
     if (bound) (policy.writeCheck === "NONE" ? access.preImage : access.postImage).push(bound);
   }
   if (admitsAll) access.checked = false;
@@ -11629,6 +11641,8 @@ var Store = class {
   now;
   hash;
   tables = /* @__PURE__ */ new Map();
+  /** Row shares (row-sharing tables). */
+  shares = [];
   data = /* @__PURE__ */ new Map();
   nextId = 1;
   add(def) {
@@ -11642,11 +11656,41 @@ var Store = class {
   dump() {
     const rows = {};
     for (const [k, list] of this.data) rows[k] = list.map(copyRow);
-    return { rows, nextId: this.nextId };
+    return { rows, nextId: this.nextId, shares: this.shares.map((x) => ({ ...x })) };
   }
   restore(state) {
     for (const k of this.data.keys()) this.data.set(k, (state.rows[k] ?? []).map(copyRow));
     this.nextId = state.nextId;
+    this.shares = (state.shares ?? []).map((x) => ({ ...x }));
+  }
+  /** A row is in an access predicate's scope: its where-groups match, or (ROW_SHARE) it is shared with the caller. */
+  inScope(row, table, p) {
+    if (!p.rowShare) return rowMatches(row, table, p);
+    const { keys, write } = p.rowShare;
+    const groupKey = this.groupKeyOf(table, row);
+    return this.shares.some((s) => keys.includes(s.principalKey) && (!write || s.role === "EDITOR") && (s.kind === "ROW" && s.table === table.logicalId && same(s.rowId, row.id) || s.kind === "GROUP" && groupKey !== null && s.group === table.rowShares?.group && s.key === groupKey));
+  }
+  /** The row's share-group key, or null when the table has no share group or the row has no key. */
+  groupKeyOf(table, row) {
+    const column = table.rowShares?.group ? table.rowShares.groupColumn : void 0;
+    const value = column ? row.values[column] : null;
+    return value === null || value === void 0 || value === "" ? null : String(value);
+  }
+  /**
+   * Shares a new row of a row-sharing table with its writer, as the platform does: a new share group is claimed (EDITOR on
+   * the group), a row with no group key is shared on its own, and a group that has shares, or rows, is never claimed.
+   */
+  shareWithWriter(table, row, access) {
+    if (!table.rowShares || !access.writerKey) return;
+    const key = this.groupKeyOf(table, row);
+    if (key === null) {
+      this.shares.push({ id: `rs_${this.shares.length + 1}`, kind: "ROW", table: table.logicalId, rowId: row.id, principalKey: access.writerKey, role: "EDITOR" });
+      return;
+    }
+    const group = table.rowShares.group;
+    if (this.shares.some((s) => s.kind === "GROUP" && s.group === group && s.key === key)) return;
+    if (this.rows(table).some((r) => r !== row && this.groupKeyOf(table, r) === key)) return;
+    this.shares.push({ id: `rs_${this.shares.length + 1}`, kind: "GROUP", group, key, principalKey: access.writerKey, role: "EDITOR" });
   }
   /** Builds a row: defaults, types and required columns, as an insert does. */
   build(table, plain) {
@@ -11675,7 +11719,7 @@ var Store = class {
   scope(table, access) {
     if (access.denyAll) return [];
     const rows = this.rows(table);
-    return access.rows === null ? rows : rows.filter((r) => access.rows.some((p) => rowMatches(r, table, p)));
+    return access.rows === null ? rows : rows.filter((r) => access.rows.some((p) => this.inScope(r, table, p)));
   }
   /** What a row looks like to this identity: hidden columns gone, masked ones transformed. */
   present(table, row, access) {
@@ -11683,7 +11727,7 @@ var Store = class {
     for (const col of table.columns) {
       const value = row.values[col.name];
       const rule = access.columns.get(col.name);
-      if (access.exempt || !rule && !col.masked || rule?.visibility === "VISIBLE") {
+      if (access.exempt || !rule?.visibility && !col.masked || rule?.visibility === "VISIBLE") {
         out[col.name] = toCell(col, value);
         continue;
       }
@@ -11773,8 +11817,11 @@ var Store = class {
     if (violations.length) throw new DbError(violations.join("; "), "COLUMN_NOT_WRITABLE");
     const before = this.nextId;
     const row = this.build(table, plain);
-    if (!access.exempt && (access.denyAll || access.rows !== null && !access.rows.some((p) => rowMatches(row, table, p)))) {
+    const sharesBefore = this.shares.length;
+    this.shareWithWriter(table, row, access);
+    if (!access.exempt && (access.denyAll || access.rows !== null && !access.rows.some((p) => this.inScope(row, table, p)))) {
       this.nextId = before;
+      this.shares.length = sharesBefore;
       throw new DbError(INSERT_OUT_OF_SCOPE, "ROW_OUT_OF_SCOPE");
     }
     this.rows(table).push(row);
@@ -11797,7 +11844,7 @@ var Store = class {
     }
     const next = { ...row, values, updatedAt: this.now() };
     if (!access.exempt && access.checked) {
-      const ok = access.preImage.some((p) => rowMatches(row, table, p)) || access.postImage.some((p) => rowMatches(next, table, p));
+      const ok = access.preImage.some((p) => this.inScope(row, table, p)) || access.postImage.some((p) => this.inScope(next, table, p));
       if (!ok) throw new DbError(UPDATE_OUT_OF_SCOPE, "ROW_OUT_OF_SCOPE");
     }
     const oldRow = { ...row };
@@ -11986,23 +12033,27 @@ var sdk_methods_default = {
   about: "GENERATED by scripts/sync-autessascript-sdk.mjs. Every autessa.* method an AutessaScript tool can call at runtime (the scriptable endpoints of the source manifest, camelCased like the runtime does). Do not edit by hand.",
   source: {
     name: "Autessa platform AutessaScript SDK manifest",
-    date: "2026-12-02"
+    date: "2026-12-25"
   },
-  count: 665,
+  count: 727,
   methods: [
     "agentFirewall.approveChallenge",
     "agentFirewall.challenge",
+    "agentFirewall.clearSession",
     "agentFirewall.createPassphrase",
     "agentFirewall.decide",
     "agentFirewall.deletePassphrase",
     "agentFirewall.deletePolicy",
+    "agentFirewall.deleteTool",
     "agentFirewall.denyChallenge",
     "agentFirewall.events",
     "agentFirewall.getPolicy",
     "agentFirewall.inspect",
     "agentFirewall.listPolicies",
+    "agentFirewall.listTools",
     "agentFirewall.passphrases",
     "agentFirewall.putPolicy",
+    "agentFirewall.putTool",
     "agentFirewall.rotateWordOfDay",
     "agentFirewall.rulesPreview",
     "agentFirewall.simulationsStart",
@@ -12068,10 +12119,13 @@ var sdk_methods_default = {
     "autessadb.analytics.archive.restore",
     "autessadb.analytics.archive.segments",
     "autessadb.analytics.ask",
+    "autessadb.analytics.backend.get",
+    "autessadb.analytics.backend.set",
     "autessadb.analytics.cancel",
     "autessadb.analytics.create",
     "autessadb.analytics.createAgentTools",
     "autessadb.analytics.deleteRows",
+    "autessadb.analytics.derive",
     "autessadb.analytics.describe",
     "autessadb.analytics.estimate",
     "autessadb.analytics.inferSchema",
@@ -12087,7 +12141,12 @@ var sdk_methods_default = {
     "autessadb.analytics.query",
     "autessadb.analytics.setLifecycle",
     "autessadb.analytics.setRetention",
+    "autessadb.analytics.sources.add",
+    "autessadb.analytics.sources.delete",
+    "autessadb.analytics.sources.list",
+    "autessadb.analytics.sources.setup",
     "autessadb.analytics.suggestSemantics",
+    "autessadb.analytics.updatePartitioning",
     "autessadb.analytics.updateSemantics",
     "autessadb.analytics.uploads.abort",
     "autessadb.analytics.uploads.complete",
@@ -12157,6 +12216,13 @@ var sdk_methods_default = {
     "autessadb.query.bulkDeleteByIds",
     "autessadb.query.bulkInsert",
     "autessadb.query.bulkUpdateByIds",
+    "autessadb.query.changeHistory",
+    "autessadb.query.changeHistoryCheck",
+    "autessadb.query.changeMatching",
+    "autessadb.query.changeMatchingCancel",
+    "autessadb.query.changeMatchingProgress",
+    "autessadb.query.chooseContentOffer",
+    "autessadb.query.contentOffers",
     "autessadb.query.deleteRow",
     "autessadb.query.generateUploadLink",
     "autessadb.query.getData",
@@ -12171,6 +12237,9 @@ var sdk_methods_default = {
     "autessadb.roles.get",
     "autessadb.roles.list",
     "autessadb.roles.update",
+    "autessadb.shares.list",
+    "autessadb.shares.share",
+    "autessadb.shares.unshare",
     "autessadb.tables.all",
     "autessadb.tables.cliDelete",
     "autessadb.tables.create",
@@ -12225,11 +12294,13 @@ var sdk_methods_default = {
     "company.setMemberRoles",
     "company.speechVocabularyGet",
     "company.speechVocabularyUpdate",
+    "company.teams.addLead",
     "company.teams.addMember",
     "company.teams.create",
     "company.teams.delete",
     "company.teams.list",
     "company.teams.members",
+    "company.teams.removeLead",
     "company.teams.removeMember",
     "company.teams.update",
     "company.update",
@@ -12349,6 +12420,12 @@ var sdk_methods_default = {
     "connectors.quickbooks.share",
     "connectors.quickbooks.update",
     "connectors.slack.all",
+    "connectors.slack.bots.all",
+    "connectors.slack.bots.create",
+    "connectors.slack.bots.delete",
+    "connectors.slack.bots.get",
+    "connectors.slack.bots.targets",
+    "connectors.slack.bots.update",
     "connectors.slack.delete",
     "connectors.slack.get",
     "connectors.slack.getSharingDetails",
@@ -12437,12 +12514,23 @@ var sdk_methods_default = {
     "managers.submitEvaluation",
     "managers.update",
     "managers.versions",
+    "marketplace.checkUpgrade",
+    "marketplace.createTemplateFromManifest",
+    "marketplace.createVersion",
+    "marketplace.getManifest",
     "marketplace.getTemplate",
     "marketplace.listCategories",
     "marketplace.listFeatured",
     "marketplace.listInstallations",
     "marketplace.listMyTemplates",
     "marketplace.listTemplates",
+    "marketplace.publishOptions",
+    "marketplace.publishToCompany",
+    "marketplace.submitForReview",
+    "marketplace.updateTemplate",
+    "marketplace.upgradeInstallation",
+    "marketplace.upgradeStatus",
+    "marketplace.uploadListingImage",
     "mcp.serverCreate",
     "mcp.serverDelete",
     "mcp.serverGet",
@@ -12468,6 +12556,23 @@ var sdk_methods_default = {
     "models.enabled",
     "models.infer",
     "models.job",
+    "payments.agentCards.addFunds",
+    "payments.agentCards.archiveVendor",
+    "payments.agentCards.cancelRequest",
+    "payments.agentCards.closeCard",
+    "payments.agentCards.decideRequest",
+    "payments.agentCards.freezeCard",
+    "payments.agentCards.getAccount",
+    "payments.agentCards.getRequest",
+    "payments.agentCards.getRules",
+    "payments.agentCards.listCards",
+    "payments.agentCards.listRequests",
+    "payments.agentCards.listTransactions",
+    "payments.agentCards.listVendors",
+    "payments.agentCards.saveCard",
+    "payments.agentCards.saveRules",
+    "payments.agentCards.setAutoTopup",
+    "payments.agentCards.withdraw",
     "payments.archiveCustomer",
     "payments.archivePlan",
     "payments.cancelSubscription",
@@ -12568,6 +12673,10 @@ var sdk_methods_default = {
     "qrCodes.stats",
     "qrCodes.unshare",
     "qrCodes.update",
+    "resourceBundles.exportBundle",
+    "resourceBundles.listAppVersions",
+    "resourceBundles.listSelectable",
+    "resourceBundles.previewExport",
     "sandbox.policiesCreate",
     "sandbox.policiesDelete",
     "sandbox.policiesList",
@@ -13845,7 +13954,8 @@ var Backend = class {
     }
     const rule = (c) => ({
       columnName: String(c.columnName),
-      visibility: c.visibility ?? "VISIBLE",
+      // No visibility: plain columns read as they are, masked ones stay masked (as on the platform).
+      ...c.visibility ? { visibility: String(c.visibility).toUpperCase() } : {},
       ...c.maskStrategy ? { maskStrategy: String(c.maskStrategy) } : {},
       writable: c.writable !== false
     });
@@ -13885,7 +13995,7 @@ var Backend = class {
         list.set(table, {
           table,
           rowPredicate: null,
-          columnRules: write ? [] : t.columns.map((c) => ({ columnName: c.name, visibility: "VISIBLE", writable: false })),
+          columnRules: write ? [] : t.columns.map((c) => ({ columnName: c.name, writable: false })),
           writeCheck: "NONE",
           writePredicate: null
         });
@@ -14578,7 +14688,7 @@ var Backend = class {
       if (i.isAppUser || !i.email) return { ok: false, errorCode: "SDK_IDENTITY_UNAVAILABLE", errors: ["This run has no signed-in member."] };
       return { ok: true, status: 200, data: { user: { id: i.id, email: i.email }, roles: i.companyRoles } };
     }
-    const data = this.sdkTable(f, path, body);
+    const data = this.sdkTable(f, path, body) ?? this.sdkShares(f, path, body);
     if (data !== void 0) return data;
     const bank = /^poweruser\.((?:connectors\.bank|payments\.transfers)\..+)$/.exec(path);
     if (bank) {
@@ -14588,6 +14698,90 @@ var Backend = class {
     if (this.lenient) return { ok: true, status: 200, data: {} };
     this.missing(`sdk: ${path}`);
     return { ok: false, errors: [`No stub for autessa.${path}. Add one with stubs.sdk.`] };
+  }
+  /**
+   * `autessa.autessadb.shares.*` against the in-memory shares, with the platform's rules: table admins (here, the owner),
+   * people whose role sees every row and editors of the rows may share; anyone may drop their own share; the last editor
+   * stays.
+   */
+  sdkShares(f, path, body) {
+    const m = /^autessadb\.shares\.(share|list|unshare)$/.exec(path);
+    if (!m) return void 0;
+    const t = this.tableById(body?.tableId);
+    if (!t) return { ok: false, status: 404, errors: [`No table with id ${String(body?.tableId)}.`] };
+    if (!t.rowShares) return { ok: false, status: 400, errors: ["Row sharing isn't turned on for this table."] };
+    const i = f.identity;
+    const access = this.accessFor(i, t);
+    const keys = i.kind === "USER" && !i.isAppUser && i.id ? shareKeysOf(i) : [];
+    if (!access.exempt && !keys.length) return { ok: false, status: 403, errors: ["Only a person at the company can share rows."] };
+    const store = this.store;
+    const live = (s) => s.kind === "GROUP" ? s.group === t.rowShares.group : s.table === t.logicalId;
+    let target;
+    if (m[1] === "unshare") {
+      const share = store.shares.find((x) => x.id === String(body?.shareId) && live(x));
+      if (!share) return { ok: false, status: 404, errors: ["Not found, or you don't have access to it."] };
+      target = share.kind === "GROUP" ? { kind: "GROUP", key: share.key } : { kind: "ROW", rowId: share.rowId };
+    } else if ((body?.rowId === void 0 || body?.rowId === null) === !body?.groupKey) {
+      return { ok: false, status: 400, errors: ["Name either one row (rowId) or one share group (groupKey)."] };
+    } else {
+      target = body.groupKey ? { kind: "GROUP", key: String(body.groupKey) } : { kind: "ROW", rowId: body.rowId };
+    }
+    const of = (x) => store.shares.filter((s) => s.kind === x.kind && live(s) && (x.kind === "GROUP" ? s.key === x.key : String(s.rowId) === String(x.rowId)));
+    const shares = of(target);
+    const holds = shares.some((s) => keys.includes(s.principalKey));
+    const rowKey = target.kind === "ROW" ? store.groupKeyOf(t, store.rows(t).find((r) => String(r.id) === String(target.rowId)) ?? { id: 0, createdAt: "", updatedAt: "", values: {} }) : null;
+    const editor = (list) => list.some((s) => s.role === "EDITOR" && keys.includes(s.principalKey));
+    const manager = access.exempt || access.rows === null && !access.denyAll && i.roles.some((r) => this.policies.get(r)?.has(t.logicalId)) || editor(shares) || rowKey !== null && editor(of({ kind: "GROUP", key: rowKey }));
+    const view = (s) => ({
+      id: s.id,
+      targetKind: s.kind,
+      rowId: s.rowId,
+      shareGroup: s.group,
+      groupKey: s.key,
+      principalType: s.principalKey.startsWith("T:") ? "TEAM" : s.principalKey.startsWith("C:") ? "COMPANY" : "USER",
+      principalKey: s.principalKey,
+      role: s.role
+    });
+    const lastEditor = (s) => s.role === "EDITOR" && !shares.some((x) => x !== s && x.role === "EDITOR");
+    if (m[1] === "list") {
+      if (!manager && !holds) return { ok: false, status: 404, errors: ["Not found, or you don't have access to it."] };
+      return { ok: true, status: 200, data: { shares: shares.map(view) } };
+    }
+    if (m[1] === "unshare") {
+      const share = store.shares.find((x) => x.id === String(body.shareId));
+      if (!manager && !keys.includes(share.principalKey)) return { ok: false, status: 404, errors: ["Not found, or you don't have access to it."] };
+      if (lastEditor(share)) return { ok: false, status: 409, errors: ["This is the last editor of the shared rows, so it can't be removed. Make someone else an editor first."] };
+      store.shares = store.shares.filter((x) => x !== share);
+      return { ok: true, status: 200, data: { shares: [] } };
+    }
+    if (!manager) {
+      return holds ? { ok: false, status: 403, errors: ["Only an editor of these rows can share them."] } : { ok: false, status: 404, errors: ["Not found, or you don't have access to it."] };
+    }
+    const role = String(body.role ?? "VIEWER").toUpperCase();
+    if (role !== "VIEWER" && role !== "EDITOR") return { ok: false, status: 400, errors: ["role must be VIEWER or EDITOR"] };
+    const saved = [];
+    for (const p of body.principals ?? []) {
+      const type = String(p?.type ?? "").toUpperCase();
+      const key = type === "TEAM" ? `T:${String(p.teamName ?? p.teamId)}` : type === "COMPANY" ? "C:company" : type === "USER" ? `U:${String(p.userId ?? p.email)}` : null;
+      if (!key) return { ok: false, status: 400, errors: ["principal type must be USER, TEAM or COMPANY"] };
+      const existing = shares.find((s) => s.principalKey === key);
+      if (existing) {
+        if (role !== "EDITOR" && lastEditor(existing)) return { ok: false, status: 409, errors: ["This is the last editor of the shared rows, so it can't become a viewer. Make someone else an editor first."] };
+        existing.role = role;
+        saved.push(existing);
+        continue;
+      }
+      const share = {
+        id: `rs_${store.shares.length + 1}`,
+        kind: target.kind,
+        principalKey: key,
+        role,
+        ...target.kind === "GROUP" ? { group: t.rowShares.group, key: target.key } : { table: t.logicalId, rowId: target.rowId }
+      };
+      store.shares.push(share);
+      saved.push(share);
+    }
+    return { ok: true, status: 200, data: { shares: saved.map(view) } };
   }
   /** The `autessa.autessadb.query.*` row calls run against the in-memory tables. */
   sdkTable(f, path, body) {
@@ -15264,7 +15458,7 @@ var SECRET_CALL = /\bsecrets\.(?:ref|verifyHmacSha256|verifyHmac|hmac|signJwtHs2
 var LITERAL_TOOL = /\btools\.invokeById\(\s*(['"])(?!\{\{)([^'"]+)\1/g;
 var METRIC_CALL = /\bmetrics\.(?:count|gauge)\(\s*(['"])([A-Za-z][A-Za-z0-9_]*)\1/g;
 var BUILT_IN_COLUMNS = ["id", "created_at", "updated_at"];
-var LEVELS = ["VIEW", "READ", "USE", "WRITE", "EDIT", "PUBLISH", "ADMIN"];
+var LEVELS = ["VIEW", "READ", "USE", "WRITE", "EDIT", "PUBLISH", "ADMIN", "REVEAL"];
 var TEXT_TYPES = ["SHORT_TEXT", "LONG_TEXT", "ULTRA_LONG_TEXT"];
 var REFERENCE_FIELDS = {
   tableId: ["tables"],
@@ -15525,8 +15719,21 @@ function checkManifest(input) {
     }
     const types = new Map((columnsOf.get(table) ?? []).map((col) => [String(col.columnName ?? col.name), String(col.columnType ?? col.type)]));
     if (types.get(String(c.key)) !== "SHORT_TEXT") error("BAD_CONTENT", `${where}: key "${String(c.key)}" must be a SHORT_TEXT column of "${table}".`);
-    const used = /* @__PURE__ */ new Set([...Object.keys(c.columns ?? {}), ...(c.rows ?? []).flatMap((row) => Object.keys(row))]);
+    const laterOk = c.whenAddedLater === void 0 || c.whenAddedLater !== null && typeof c.whenAddedLater === "object" && !Array.isArray(c.whenAddedLater);
+    const laterKeys = laterOk ? Object.keys(c.whenAddedLater ?? {}) : [];
+    const shipped = new Set((c.rows ?? []).flatMap((row) => Object.keys(row)));
+    const used = /* @__PURE__ */ new Set([...Object.keys(c.columns ?? {}), ...shipped, ...laterKeys]);
     for (const name of used) if (!types.has(name)) error("BAD_COLUMN", `${where}: column "${name}" is not on table "${table}".`);
+    const masked = new Set((columnsOf.get(table) ?? []).filter((col) => col.masked === true).map((col) => String(col.columnName ?? col.name)));
+    for (const name of [...shipped, ...laterKeys]) {
+      if (masked.has(name)) error("BAD_CONTENT", `${where}: "${name}" is masked, and shipped content isn't secret.`);
+    }
+    if (!laterOk) error("BAD_CONTENT", `${where}: whenAddedLater is an object, column to value.`);
+    for (const name of laterKeys) {
+      const policy = String(c.columns?.[name] ?? c.policy ?? "OFFER");
+      if (name === String(c.key)) error("BAD_CONTENT", `${where}: whenAddedLater can't set the key column "${name}"; it never changes.`);
+      else if (shipped.has(name) && policy !== "ADD") error("BAD_CONTENT", `${where}: whenAddedLater sets "${name}", whose policy is ${policy}. A column the rows also have takes policy ADD.`);
+    }
     const keys = (c.rows ?? []).map((row) => String(row[c.key] ?? "").trim());
     if (keys.includes("")) error("BAD_CONTENT", `${where}: every row needs "${String(c.key)}".`);
     const twice = keys.find((k, i) => k && keys.indexOf(k) !== i);
@@ -15607,9 +15814,12 @@ function checkManifest(input) {
   for (const g of p.grants ?? []) {
     const kind = kindOf.get(String(g.resource));
     if (!kind || kind === "roles" || kind === "teams") error("BAD_REFERENCE", `A grant names "${String(g.resource)}", which is not a project resource.`);
-    else if (kind === "workQueues") error("BAD_GRANT", `A grant names work queue "${String(g.resource)}". Work queues have no sharing: anyone in the company may add work to one, and each item runs as the person who added it, so grant USE on the tools its items run instead.`);
-    else if (["types", "secretRefs", "phoneNumbers", "appKeys", "content", "upgradeSteps", "liveCounts", "changeLogs", "bucketFeeds", "checks", "uploadTables", "notifyTargets", "metrics", "alarms"].includes(kind)) error("BAD_GRANT", `A grant names "${String(g.resource)}" (${kind}); share types, secrets, phone numbers and keys in Autessa, not through project grants.`);
-    if (!LEVELS.includes(String(g.level).toUpperCase())) error("BAD_GRANT", `Unknown level "${String(g.level)}": use VIEW, USE, EDIT or ADMIN.`);
+    else if (["content", "upgradeSteps", "liveCounts", "changeLogs", "bucketFeeds", "checks", "uploadTables", "notifyTargets", "metrics", "alarms"].includes(kind)) error("BAD_GRANT", `A grant names "${String(g.resource)}" (${kind}), which has no sharing. Grants can name types, secretRefs, appKeys, phoneNumbers and workQueues among the project's other resources.`);
+    const level = String(g.level).toUpperCase();
+    if (!LEVELS.includes(level)) error("BAD_GRANT", `Unknown level "${String(g.level)}": use VIEW, USE, EDIT or ADMIN, or REVEAL on a secretRef.`);
+    else if (kind === "secretRefs" && !["VIEW", "READ", "USE", "WRITE", "REVEAL"].includes(level)) error("BAD_GRANT", `Grant on "${String(g.resource)}": Secrets are shared for use: give USE, or REVEAL on a secret marked revealable. Manage a secret in Autessa.`);
+    else if (kind === "appKeys" && !["VIEW", "READ", "USE", "WRITE"].includes(level)) error("BAD_GRANT", `Grant on "${String(g.resource)}": App keys are use-only: give USE. Nobody can view, rotate or widen a key through a grant.`);
+    else if (kind !== "secretRefs" && kind !== "appKeys" && level === "REVEAL") error("BAD_GRANT", `Grant on "${String(g.resource)}": REVEAL is only for secretRefs.`);
   }
   for (const k of p.apiKeyScopes ?? []) {
     for (const ref of k.resources ?? []) {
@@ -16116,7 +16326,7 @@ function mergeHeaders(...sets) {
   }
   return Object.fromEntries(merged.values());
 }
-var VERSION = "0.3.0";
+var VERSION = "0.4.0";
 var ITEM_KEYS = ["items", "jobs", "rows", "results", "matches", "files", "events", "tools", "numbers"];
 function itemsOf(body, key) {
   if (key) return Array.isArray(body[key]) ? body[key] : [];
@@ -16508,6 +16718,7 @@ var Variable = class {
     };
   }
 };
+var ROW_SHARED = Object.freeze({ kind: "ROW_SHARE" });
 
 // src/config.ts
 var STAGES_FILES = ["autessa.stages.yaml", "autessa.stages.yml"];

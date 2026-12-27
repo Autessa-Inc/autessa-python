@@ -3880,7 +3880,7 @@ class ManifestV2Principal(BaseModel):
     type: Literal["COMPANY", "ROLE", "TEAM", "USER"]
     name: str | None = None
     """
-    Role or team name. A TEAM principal may name a project team (permissions.teams) or a company team.
+    Role or team name.
     """
     email: str | None = None
     """
@@ -3998,7 +3998,7 @@ class ManifestV2Table(ManifestV2Resource):
     )
     schema_: dict[str, Any] | None = Field(None, alias="schema")
     """
-    AutessaDB table schema: tableName, columnDefinitions (columnName, columnType, required, defaultValue, indexed, masked, sensitive...), knowledgeBase, vectorize. indexes: [{columns, unique}]. A plain index on one column sets that column's indexed; unique and multi-column indexes are built on the table, shown in the diff, and a unique index the rows already break is refused on the preview with the count of repeats.
+    AutessaDB table schema: tableName, columnDefinitions (columnName, columnType, required, defaultValue, indexed, masked, sensitive, integerBits...), knowledgeBase, vectorize. indexes: [{columns, unique}]. A plain index on one column sets that column's indexed; unique and multi-column indexes are built on the table, shown in the diff, and a unique index the rows already break is refused on the preview with the count of repeats. INTEGER columns of new tables and new columns are 64-bit; integerBits: 64 on an existing 32-bit INTEGER column upgrades it in place (its index is rebuilt in the background, no row is rewritten); leaving integerBits out changes nothing, and a 64-bit column never goes back to 32.
     """
     seed_data: list[dict[str, Any]] | None = Field(None, alias="seedData")
     """
@@ -12149,6 +12149,10 @@ class ManifestV2Content(BaseModel):
     A column's own policy, where it differs.
     """
     rows: list[dict[str, Any]] | None = None
+    when_added_later: dict[str, Any] | None = Field(None, alias="whenAddedLater")
+    """
+    Values written instead of the shipped ones when a deploy adds a row to a tenant that already has this content. A first deploy writes the shipped values. A column the rows also have takes policy ADD; one only named here needs no policy.
+    """
     source: Source | None = None
     """
     Instead of rows: a JSON file with the list of rows.
@@ -12199,7 +12203,10 @@ class ManifestV2Grant(BaseModel):
     Stable id of a construct, unique in the project. Deploys match resources on it.
     """
     principal: ManifestV2Principal
-    level: Literal["VIEW", "USE", "EDIT", "ADMIN", "READ", "WRITE", "PUBLISH"]
+    level: Literal["VIEW", "USE", "EDIT", "ADMIN", "READ", "WRITE", "PUBLISH", "REVEAL"]
+    """
+    VIEW, USE, EDIT or ADMIN (READ, WRITE and PUBLISH are the same three). A grant on a secretRef or appKey is use-only: VIEW or USE give Use; a secretRef may also be given REVEAL (only on a secret marked revealable). REVEAL is refused on every other kind.
+    """
 
 
 class ManifestV2Manager(ManifestV2Resource):

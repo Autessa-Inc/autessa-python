@@ -44,9 +44,10 @@ match things up, so keep it stable. Renaming it means delete and re-create.
 | `NotifyTarget(sender_tools=, admin_tools=, description=)` | An outbound webhook the project's scripts send notices to. The company sets the address. See [Notices, metrics and alarms](#notices-metrics-and-alarms). |
 | `Metric(name=, unit=, kind=, dimensions=)`, `Alarm(metric=, comparison=, threshold=, periods=, period_seconds=)` | The project's own numbers, and when one needs a person. |
 | `Role(members=)` with `Table(role_only=True)` | A role for the people in a project table. |
-| `Content(table=, key=, source=, columns=)` | Rows you ship into one of your tables. The tenant accepts, declines or merges each new version unless a column's policy says otherwise. |
+| `Table(row_shares=RowShares(group=, group_column=))` with `RowLevelSecurity(predicate=ROW_SHARED)` | Rows shared with people, teams or the company (`autessa.autessadb.shares`), one by one or by share group; the role sees only the rows shared with each person. A new row is shared with whoever wrote it. |
+| `Content(table=, key=, source=, columns=, when_added_later=)` | Rows you ship into one of your tables. The tenant accepts, declines or merges each new version unless a column's policy says otherwise. `when_added_later` sets values (such as switched off) for rows a later deploy adds to a tenant that already has this content. |
 | `SecretRef(name=)` | An existing Autessa Secret, by name. Only the name goes in the project; the value never does. Deploy checks it exists and binds it. Pass it as `McpServer(auth_secret=)` or `external_agent={"auth_secret": ...}`. |
-| `Grant(principal=company_role("Developer"), resource=, level=)` | Give an existing company role, `team(t)` (a project `Team`), `group("name")` (a company team) or `member("{{email}}")` access to a resource. |
+| `Grant(principal=company_role("Developer"), resource=, level=)` | Give an existing company role, `team(t)` (a project `Team`), `group("name")` (a company team) or `member("{{email}}")` access to a resource. `level` is `VIEW`, `USE`, `EDIT` or `ADMIN`, or `REVEAL` on a `SecretRef` (`GRANT_LEVELS`; see [Grants on every kind](#grants-on-every-kind)). |
 | `Team(name=, description=, managed_by=, leads=, directory=)` | An Autessa team the project owns. `team(t)` in a role's `assignments` gives the role to everyone on it; as a grant's principal it shares a resource with them. `name` is unique in the project; `managed_by` is the project team (a `Team` or its logical id, or the team itself) whose members also run it; `leads` are the emails of its first leads, used only when the deploy creates it; `directory` (`{"members": ..., "leads": ...}`, each `{"departments": [...], "titles": [...]}`) puts people on it or makes them its leads by directory department or job title. A deploy creates it, renames it, sets who manages it and keeps its directory rule; it never adds or removes members or leads by hand. See [Teams](#teams). |
 | `Role`, `RowLevelSecurity` | Which table rows people can see. A role's `permissions` are `<table>_READ` or `<table>_WRITE` strings (see below). A `Role` is not a company role, so it can't be a `Grant` principal. |
 | `ApiKeyScope` | Which resources an existing API key can reach. |
@@ -180,9 +181,21 @@ App(project, "Desk", dir="apps/desk", capabilities=["TEAM_MEMBERS", "SHARING"])
 - A deploy declares them, as the app's settings do. A company Admin still approves each one there; a deploy never does. Dropping one withdraws the declaration the project made. Leave `capabilities` out to keep the app's declarations as they are.
 - The build refuses an unknown capability and one listed twice.
 
-## Work queues and grants
+## Grants on every kind
 
-Work queues have no sharing: anyone in the company may add work to one, and each item runs as the person who added it. So a grant can't name a work queue (the build refuses it, as the deploy does); grant `USE` on the tools its items run instead.
+A grant may name a table, tool, agent, manager, MCP server, webhook or app, and also a `Type`, `SecretRef`, `AppKey`, `PhoneNumber` or `WorkQueue`. Each grant is applied after its resource, and the project team it names, exist.
+
+```python
+Grant(project, "g_intake", principal=team(agents), resource=intake, level="USE")
+Grant(project, "g_vendor", principal=team(leads), resource=vendor_key, level="REVEAL")
+```
+
+- A grant on a `SecretRef` is for use: `VIEW` or `USE` give Use. `REVEAL` also lets people see the value, and only on a secret marked revealable: the deploy preview refuses `REVEAL` on a sealed secret, whose value nobody can ever see. The build refuses `EDIT` and `ADMIN`: manage a secret in Autessa.
+- An `AppKey` is use-only: give `USE`. Nobody can view, rotate or widen a key through a grant, so the build refuses `EDIT`, `ADMIN` and `REVEAL`.
+- `REVEAL` is only for a `SecretRef`; the build refuses it on every other kind.
+- A work queue a deploy creates is private: only the person deploying, company admins and whoever the project's grants share it with can reach it. Each item runs as the person who added it, so grant `USE` on the queue to whoever runs the tools that add its work (and `USE` on those tools).
+- Content, upgrade steps, live counts, change logs, bucket feeds, checks, upload tables, notify targets, metrics and alarms have no sharing, so the build refuses a grant on one.
+- Up to 0.4.0 the build refused every grant on a work queue. `autessa.cdk.build.work_queue_grant_refusal` (it warns with `DeprecationWarning`) is kept for code that names it, but it is deprecated and no longer used.
 
 ## Upload keys
 

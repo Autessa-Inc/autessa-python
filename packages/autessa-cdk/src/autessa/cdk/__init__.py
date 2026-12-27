@@ -4,10 +4,11 @@
 test them locally, then deploy them to one or many tenants with ``autessa-cdk``.
 """
 
-__version__ = "0.4.0"
+__version__ = "0.4.1"
 
 from .constructs import (  # noqa: E402
     APP_CAPABILITIES,
+    GRANT_LEVELS,
     LEVELS,
     Agent,
     AnalyticsColumn,
@@ -49,6 +50,8 @@ from .constructs import (  # noqa: E402
     Role,
     Team,
     RowLevelSecurity,
+    RowShares,
+    ROW_SHARED,
     ScheduledEvent,
     SecretRef,
     Table,
@@ -147,6 +150,8 @@ __all__ = [
     "Team",
     "Grant",
     "RowLevelSecurity",
+    "RowShares",
+    "ROW_SHARED",
     "ApiKeyScope",
     "Variable",
     "company",
@@ -154,6 +159,7 @@ __all__ = [
     "group",
     "team",
     "member",
+    "GRANT_LEVELS",
     "LEVELS",
     "APP_CAPABILITIES",
     "ConstructError",

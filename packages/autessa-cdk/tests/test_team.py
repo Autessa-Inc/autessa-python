@@ -21,7 +21,6 @@ from autessa.cdk import (
     Role,
     Table,
     Team,
-    WorkQueue,
     build,
     company,
     group,
@@ -185,27 +184,6 @@ def test_leads_and_directory_are_checked_the_same_way_in_autessa_yaml(tmp_path):
         build(tmp_path, fragment=frag([{"logicalId": "tm_a", "name": "A"}]))
     with pytest.raises(BuildError, match="a directory rule needs at least one department or title"):
         build(tmp_path, fragment=frag([{"logicalId": "tm_a", "name": "A", "managedBy": "tm_a", "directory": {}}]))
-
-
-WORK_QUEUE_REFUSAL = (
-    'A grant names work queue "q_jobs". Work queues have no sharing: anyone in the company may add work to one, and '
-    "each item runs as the person who added it, so grant USE on the tools its items run instead."
-)
-
-
-def test_work_queue_grants_are_refused_at_build_and_in_autessa_yaml(tmp_path):
-    p = Project("q")
-    q = WorkQueue(p, "q_jobs")
-    Grant(p, "g_jobs", principal=company(), resource=q, level="USE")
-    with pytest.raises(BuildError, match=re.escape(WORK_QUEUE_REFUSAL)):
-        manifest(p, tmp_path)
-    doc = {
-        "metadata": {"name": "y"},
-        "resources": {"workQueues": [{"logicalId": "q_jobs", "name": "q_jobs"}]},
-        "permissions": {"grants": [{"resource": "q_jobs", "principal": {"type": "COMPANY"}, "level": "USE"}]},
-    }
-    with pytest.raises(BuildError, match=re.escape(WORK_QUEUE_REFUSAL)):
-        build(tmp_path, fragment=doc)
 
 
 def _app(root: Path, capabilities=None) -> dict:

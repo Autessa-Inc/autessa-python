@@ -2,6 +2,19 @@
 
 All notable changes to this package are listed here. This project uses semantic versioning.
 
+## 0.4.1
+
+- New `RowShares` and `ROW_SHARED`: `Table(row_shares=RowShares(group=, group_column=))` writes `schema.rowShares`, so rows can be shared with people, teams or the whole company, one by one or by share group (every row whose `group_column` holds one key, in every table naming the group). A role with `predicate=ROW_SHARED` sees only the rows shared with each person. The construct refuses a group name the platform would, a group column that is missing, masked or not SHORT_TEXT/LONG_TEXT/INTEGER, and `ROW_SHARED` on a table without `row_shares`.
+- The build warns when a role can write a masked column it reads masked (no `VISIBLE` rule): an app that saves the whole row writes the placeholder over the real value.
+- The local test runner shares rows as the platform does (`autessa.autessadb.shares.share`, `list`, `unshare`; a new row shared with its writer) and, as on the platform, shows a masked column masked unless a rule makes it `VISIBLE` (a `<table>_READ` role used to see it). Rebuilt from `@autessa/cdk`.
+
+- `Content` takes `when_added_later` (written as `whenAddedLater`): values written instead of the shipped ones when a deploy adds a row to a tenant that already has this content, so a new rule can arrive switched off (`{"enabled": False, "review_state": "NEW"}`) for the tenant to turn on. A first deploy writes the shipped values. A column the rows also have takes policy `ADD`; one only named here needs no policy. The construct and the local checks refuse, with the deploy API's wording, a value that isn't an object, the key column, a shipped column whose policy isn't `ADD`, a column the table doesn't have and a masked column. The ManifestV2 schema copy matches the platform's.
+- A grant may name a `Type`, `SecretRef`, `AppKey`, `PhoneNumber` or `WorkQueue`, as the deploy API now shares every kind. Each is written with its resource in deploy order.
+- `Grant` takes `level="REVEAL"` on a `SecretRef` (only on a secret marked revealable; the deploy preview refuses it on a sealed one). New `GRANT_LEVELS`. The build and the local checks refuse, with the deploy API's wording, `EDIT` or `ADMIN` on a `SecretRef`, anything but `USE` on an `AppKey` (app keys are use-only), `REVEAL` on any other kind, and a grant on a kind with no sharing (content, upgrade steps, live counts, change logs, bucket feeds, checks, upload tables, notify targets, metrics, alarms).
+- Grants on work queues are no longer refused. A queue a deploy creates is private, so grant `USE` on it to whoever runs the tools that add its work. `work_queue_grant_refusal` is deprecated (it warns) and no longer used.
+- Diffs count a change from `USE` to `REVEAL` as widening access.
+- The ManifestV2 schema copy matches the platform's (`level` gains `REVEAL`). The local test runner is rebuilt from `@autessa/cdk` with these checks, and the conformance project grants a work queue.
+
 ## 0.4.0
 
 - `Team` takes `leads` (emails of the first leads, used only when the deploy creates the team) and `directory` (`{"members": ..., "leads": ...}`, each `{"departments": [...], "titles": [...]}`): people whose directory department or job title matches are on the team or run it. A deploy creates a team, renames it, sets who manages it and keeps its directory rule; it never adds or removes members or leads by hand. The build refuses a team nobody would run (no `leads`, `managed_by` or directory `leads` side), a lead that isn't an email address, and a directory rule or side that names nothing.

@@ -169,6 +169,28 @@ def test_content_takes_rows_and_refuses_what_a_deploy_would(tmp_path: Path) -> N
         _manifest(p, tmp_path)
 
 
+def test_content_when_added_later_arrives_switched_off(tmp_path: Path) -> None:
+    p = Project("rules")
+    table = Table(p, "Rules", columns=[
+        Column("code", "SHORT_TEXT"), Column("text", "LONG_TEXT"), Column("enabled", "BOOLEAN"), Column("review_state", "SHORT_TEXT"),
+    ])
+    rows = [{"code": "6c", "text": "Personal phones", "enabled": True}]
+    Content(p, "RuleSet", table=table, key="code", rows=rows, columns={"enabled": "ADD"},
+            when_added_later={"enabled": False, "review_state": "NEW"})
+    assert _manifest(p, tmp_path)["resources"]["content"][0]["whenAddedLater"] == {"enabled": False, "review_state": "NEW"}
+    bad: list[tuple[dict, str]] = [
+        ({"when_added_later": [False]}, "whenAddedLater is an object"),
+        ({"policy": "ADD", "when_added_later": {"code": "x"}}, 'can\'t set the key column "code"'),
+        ({"when_added_later": {"enabled": False}},
+         'whenAddedLater sets "enabled", whose policy is OFFER. A column the rows also have takes policy ADD'),
+    ]
+    for i, (props, message) in enumerate(bad):
+        with pytest.raises(ConstructError, match=message):
+            Content(p, f"C{i}", table=table, key="code", rows=rows, **props)
+    # A column no row has needs no policy.
+    Content(p, "D", table=table, key="code", rows=[{"code": "x"}], when_added_later={"review_state": "NEW"})
+
+
 def test_app_key_scope_must_be_in_the_project(tmp_path: Path) -> None:
     p, _, tool = _keys()
     AppKey(p, "K", secret_name="s", allowed_hosts=["h"], bound_tools=[tool], scopes=[{"ref": "Ghost", "operations": ["READ"]}])

@@ -11,6 +11,7 @@ import re
 import runpy
 import shutil
 import subprocess
+import warnings
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from importlib import resources
@@ -153,11 +154,47 @@ def _squash(logical_id: str) -> str:
     return logical_id.replace("-", "").replace("_", "").upper()
 
 
-def _check_role_permissions(manifest: Mapping[str, Any]) -> None:
-    """Refuse a role's permission strings here, the way the deploy API would, so it isn't a 400 at deploy."""
+def _masked_columns(t: Mapping[str, Any]) -> list[str]:
+    return [str(c.get("columnName")) for c in (t.get("schema") or {}).get("columnDefinitions") or [] if c.get("masked") is True]
+
+
+def _masked_writer_warning(role: str, table: str, columns: list[str]) -> str:
+    """A role that can write a masked column it reads masked: an app that saves the whole row writes the placeholder."""
+    many = len(columns) > 1
+    named = ", ".join('"' + c + '"' for c in columns)
+    return (
+        f"Role {role}: it can write the masked column{'s' if many else ''} {named} "
+        f'of table "{table}" but reads {"them" if many else "it"} masked, so an app that saves the whole row it read '
+        "writes the placeholder over the real value. Give the table a rowLevelSecurity policy for this role with a "
+        "column rule for each: visibility VISIBLE to read and write it, or writable: false to leave it unread and unchanged."
+    )
+
+
+def _check_role_permissions(manifest: Mapping[str, Any], warnings: list[str] | None = None) -> None:
+    """Refuse a role's permission strings here, the way the deploy API would, so it isn't a 400 at deploy.
+
+    Also warns (into ``warnings``) about masked columns a role can write but reads masked.
+    """
+    warn = warnings.append if warnings is not None else (lambda _w: None)
     tables = {_squash(t["logicalId"]): t for t in (manifest.get("resources") or {}).get("tables") or [] if "logicalId" in t}
-    for role in (manifest.get("permissions") or {}).get("roles") or []:
-        policies = {p.get("table") for p in role.get("tablePolicies") or []}
+    permissions = manifest.get("permissions") or {}
+    for role in permissions.get("roles") or []:
+        written = [*(role.get("tablePolicies") or []), *(p for p in permissions.get("rowLevelSecurity") or [] if p.get("role") == role.get("logicalId"))]
+        policies = {p.get("table") for p in written}
+        for p in written:
+            writes = p.get("writeCheck") is not None or "WRITE" in (p.get("operations") or [])
+            t = tables.get(_squash(str(p.get("table"))))
+            if not writes or t is None:
+                continue
+            rules = {str(r.get("columnName")): r for r in p.get("columnRules") or []}
+            blind = [
+                c
+                for c in _masked_columns(t)
+                if c not in rules
+                or (rules[c].get("writable") is not False and str(rules[c].get("visibility") or "").upper() != "VISIBLE")
+            ]
+            if blind:
+                warn(_masked_writer_warning(str(role.get("logicalId")), str(t["logicalId"]), blind))
         for raw in role.get("permissions") or []:
             permission = str(raw).strip().upper()
             suffix = "_WRITE" if permission.endswith("_WRITE") else "_READ" if permission.endswith("_READ") else None
@@ -167,6 +204,11 @@ def _check_role_permissions(manifest: Mapping[str, Any]) -> None:
                     f'Role {role.get("logicalId")}: permission "{raw}" must be <table>_READ or <table>_WRITE, '
                     "where <table> is a table in this project, or TABLE for all of them."
                 )
+            if suffix == "_WRITE":
+                for t in tables.values() if table == _ALL_TABLES else [tables[_squash(table)]]:
+                    masked = _masked_columns(t)
+                    if t["logicalId"] not in policies and masked:
+                        warn(_masked_writer_warning(str(role.get("logicalId")), str(t["logicalId"]), masked))
             if suffix == "_READ":  # a read-only policy names every column
                 for t in tables.values() if table == _ALL_TABLES else [tables[_squash(table)]]:
                     if t["logicalId"] not in policies and not (t.get("schema") or {}).get("columnDefinitions"):
@@ -543,19 +585,64 @@ def _check_teams(frag: Mapping[str, Any], ids: Mapping[str, str]) -> None:
 
 
 def work_queue_grant_refusal(logical_id: str) -> str:
-    """Why the deploy API refuses a grant on a work queue."""
+    """Why the deploy API refused a grant on a work queue, up to 0.4.0.
+
+    .. deprecated:: Work queues are shared like any other resource now: a grant may name one, and the build no longer
+       refuses it. A queue a deploy creates is private (to the person deploying, company admins and what the project's
+       grants share it with), so grant ``USE`` on it to whoever runs the tools that add its work. Kept so 0.4.0 code
+       still runs; it will be removed in a later release.
+    """
+    warnings.warn(
+        "work_queue_grant_refusal is deprecated: the build no longer refuses grants on work queues.",
+        DeprecationWarning,
+        stacklevel=2,
+    )
     return (
         f'A grant names work queue "{logical_id}". Work queues have no sharing: anyone in the company may add work to '
         "one, and each item runs as the person who added it, so grant USE on the tools its items run instead."
     )
 
 
+#: Resource kinds that have no sharing, so no grant may name them.
+_UNSHARED_KINDS = (
+    "content", "upgradeSteps", "liveCounts", "changeLogs", "bucketFeeds", "checks", "uploadTables", "notifyTargets",
+    "metrics", "alarms",
+)
+_SECRET_GRANT_LEVELS = (
+    "Secrets are shared for use: give USE, or REVEAL on a secret marked revealable. Manage a secret in Autessa."
+)
+_APP_KEY_GRANT_LEVELS = "App keys are use-only: give USE. Nobody can view, rotate or widen a key through a grant."
+_REVEAL_ONLY_SECRETS = "REVEAL is only for secretRefs."
+
+
+def _grant_refusal(logical_id: str, kind: str | None, level: Any) -> str | None:
+    """Why the deploy API would refuse a grant of ``level`` on ``logical_id`` of ``kind``, or None.
+
+    A secretRef takes VIEW or USE (READ and WRITE are the same: Use) or REVEAL; an app key takes VIEW or USE; REVEAL is
+    only for secretRefs; and content, upgrade steps, live counts, change logs, bucket feeds, checks, upload tables,
+    notify targets, metrics and alarms have no sharing. Whether a secret is sealed is known only in the tenant: the
+    deploy preview refuses REVEAL on one.
+    """
+    if kind in _UNSHARED_KINDS:
+        return (
+            f'A grant names "{logical_id}" ({kind}), which has no sharing. Grants can name types, secretRefs, appKeys, '
+            "phoneNumbers and workQueues among the project's other resources."
+        )
+    lvl = level.strip().upper() if isinstance(level, str) else ""
+    if kind == "secretRefs":
+        ok = lvl in ("VIEW", "READ", "USE", "WRITE", "REVEAL")
+        return None if ok else f'Grant on "{logical_id}": {_SECRET_GRANT_LEVELS}'
+    if kind == "appKeys":
+        return None if lvl in ("VIEW", "READ", "USE", "WRITE") else f'Grant on "{logical_id}": {_APP_KEY_GRANT_LEVELS}'
+    return f'Grant on "{logical_id}": {_REVEAL_ONLY_SECRETS}' if lvl == "REVEAL" else None
+
+
 def _check_grants(frag: Mapping[str, Any], ids: Mapping[str, str]) -> None:
-    """Refuse a grant the deploy API would: one on a work queue."""
+    """Refuse a grant the deploy API would: a level the resource's kind doesn't offer, or a kind with no sharing."""
     problems = [
-        work_queue_grant_refusal(str(g.get("resource")))
+        p
         for g in (frag.get("permissions") or {}).get("grants") or []
-        if ids.get(str(g.get("resource"))) == "workQueues"
+        if (p := _grant_refusal(str(g.get("resource")), ids.get(str(g.get("resource"))), g.get("level"))) is not None
     ]
     if problems:
         raise BuildError(" ".join(problems))
@@ -766,7 +853,7 @@ def build(root: Path | str = ".", *, skip_build: bool = False, fragment: Mapping
     manifest, warnings = to_server_manifest(
         frag, files=file_refs, apps=apps, source_hash=lambda p: by_path.get(Path(p).as_posix())
     )
-    _check_role_permissions(manifest)
+    _check_role_permissions(manifest, warnings)
     _check_references(manifest, files)
     validate_manifest(manifest)
     return BuildResult(manifest=manifest, files=files, warnings=app_warnings + warnings)

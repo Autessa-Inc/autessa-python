@@ -56,7 +56,7 @@ from autessa.rag import AsyncRag, Rag
 from autessa.redact import AsyncRedact, Redact
 from autessa.synth import AsyncSynth, Synth
 
-__version__ = "0.4.0"
+__version__ = "0.4.1"
 
 #: The feature modules, also importable as ``autessa.sdk.<name>``.
 FEATURES = {
