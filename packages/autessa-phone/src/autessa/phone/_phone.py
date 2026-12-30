@@ -31,7 +31,7 @@ def external_agent_routing(
     auth_secret_name: str | None = None,
     voice: str | None = None,
     greeting: str | None = None,
-    firewall: bool | None = None,
+    firewall_id: str | None = None,
     redact_after_call: bool | None = None,
 ) -> dict[str, Any]:
     """Routing that sends calls to your own agent's websocket (``wss://``).
@@ -42,7 +42,10 @@ def external_agent_routing(
             to text, text to speech and turn-taking; you get text).
         auth_secret_name: The name of an Autessa Secret. Its value is sent in
             the first message's ``auth`` field so you can check the caller is Autessa.
-        firewall: Run the firewall's voice check on caller audio.
+        firewall_id: Which external agent answers this number. Its firewall
+            config then checks the caller's voice, their caller ID and, in
+            TEXT mode, whether they press the agent. Send the ``callId`` your
+            agent gets when a call starts with every step you check.
         redact_after_call: Redact the call recording with SecurePass after the call.
     """
     if not url.startswith("wss://"):
@@ -54,7 +57,7 @@ def external_agent_routing(
         auth_secret_name=auth_secret_name,
         voice=voice,
         greeting=greeting,
-        firewall=firewall,
+        firewall_id=firewall_id,
         redact_after_call=redact_after_call,
     )
     return {"routingType": "EXTERNAL_AGENT", "externalAgent": ext}
@@ -165,7 +168,7 @@ class Phone(SyncFeature):
         Args:
             agent_id: Send calls to this Autessa agent, or
             external_agent: send them to your own agent: a ``wss://`` URL, or
-                a dict like ``{"url": ..., "mode": "TEXT", "firewall": True}``.
+                a dict like ``{"url": ..., "mode": "TEXT", "firewall_id": "fw_..."}``.
             area_code: The area code you want (any if left out).
         """
         routing = _routing(agent_id, external_agent, voice, greeting)
@@ -175,7 +178,7 @@ class Phone(SyncFeature):
     def connect_external_agent(self, number_id: str, url: str, mode: Mode = "AUDIO", **options: Any) -> PhoneNumber:
         """Route a number you already have to your own agent's websocket.
 
-        ``options`` are those of :func:`external_agent_routing` (``firewall``,
+        ``options`` are those of :func:`external_agent_routing` (``firewall_id``,
         ``redact_after_call``, ``auth_secret_name``, ``voice``, ``greeting``).
         """
         return self.set_routing(number_id, external_agent_routing(url, mode, **options))

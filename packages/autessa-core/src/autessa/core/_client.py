@@ -154,6 +154,16 @@ class _Base:
             kwargs["data"] = data
         return method, kwargs, hdrs, retriable
 
+    @staticmethod
+    def _left(ends: float | None, timeout: float) -> float:
+        """Seconds for the next try: ``timeout``, or what is left until ``ends``."""
+        return timeout if ends is None else max(0.001, min(timeout, ends - time.monotonic()))
+
+    @staticmethod
+    def _in_time(ends: float | None, delay: float) -> bool:
+        """Whether there is time left to try again after waiting ``delay`` seconds."""
+        return ends is None or time.monotonic() + delay < ends
+
     def _delay(self, attempt: int, response: httpx.Response | None) -> float:
         if response is not None:
             after = parse_retry_after(response.headers.get("retry-after"))
@@ -248,11 +258,18 @@ class AutessaClient(_Base):
         resource_id: str | None = None,
         idempotency_key: str | None | bool = None,
         timeout: float | None = None,
+        max_attempts: int | None = None,
+        total_timeout: float | None = None,
         feature: str | None = None,
         auth: bool = True,
         raw: bool = False,
     ) -> Any:
         """Send one request and return the parsed JSON body.
+
+        ``timeout`` (for one try) and ``max_attempts`` are for this request only; the client's own when left out.
+        ``total_timeout`` limits all of it, with the tries and the waits between them. There is no such limit by default.
+        A None in ``json`` is left out, also deep inside. To send JSON as it is, pass
+        ``**json_content(body)`` instead (:func:`autessa.core.json_content`).
 
         Raises:
             AutessaError: (or a subtype) when the call fails.
@@ -272,29 +289,33 @@ class AutessaClient(_Base):
             auth=auth,
         )
         url = self._url(url_path)
+        attempts = self.max_attempts if max_attempts is None else max_attempts
+        ends = None if total_timeout is None else time.monotonic() + total_timeout
         attempt = 0
         while True:
             attempt += 1
+            wait = self._left(ends, timeout or self.timeout)
             try:
                 if self._signing_key is not None and auth:
                     # Signed per attempt (fresh nonce and time), over the exact bytes sent.
-                    req = self._http.build_request(method, url, headers=hdrs, timeout=timeout or self.timeout, **kwargs)
+                    req = self._http.build_request(method, url, headers=hdrs, timeout=wait, **kwargs)
                     sign_httpx_request(self._signing_key, req)
                     response = self._http.send(req)
                 else:
-                    response = self._http.request(
-                        method, url, headers=hdrs, timeout=timeout or self.timeout, **kwargs
-                    )
+                    response = self._http.request(method, url, headers=hdrs, timeout=wait, **kwargs)
             except httpx.TransportError as exc:
-                if retriable and attempt < self.max_attempts:
-                    self._sleep(self._delay(attempt, None))
+                delay = self._delay(attempt, None)
+                if retriable and attempt < attempts and self._in_time(ends, delay):
+                    self._sleep(delay)
                     continue
                 raise AutessaConnectionError(
                     f"Could not reach Autessa: {exc}", code="CONNECTION_ERROR"
                 ) from exc
-            if response.status_code in RETRY_STATUSES and retriable and attempt < self.max_attempts:
-                self._sleep(self._delay(attempt, response))
-                continue
+            if response.status_code in RETRY_STATUSES and retriable and attempt < attempts:
+                delay = self._delay(attempt, response)
+                if self._in_time(ends, delay):
+                    self._sleep(delay)
+                    continue
             if response.status_code >= 400:
                 raise error_from_response(response, path=url_path)
             return response if raw else self._parse(response)
@@ -377,11 +398,13 @@ class AsyncAutessaClient(_Base):
         resource_id: str | None = None,
         idempotency_key: str | None | bool = None,
         timeout: float | None = None,
+        max_attempts: int | None = None,
+        total_timeout: float | None = None,
         feature: str | None = None,
         auth: bool = True,
         raw: bool = False,
     ) -> Any:
-        """Send one request and return the parsed JSON body (async)."""
+        """Send one request and return the parsed JSON body (async). See :meth:`AutessaClient.request`."""
         method, kwargs, hdrs, retriable = self._build(
             method,
             url_path,
@@ -397,30 +420,34 @@ class AsyncAutessaClient(_Base):
             auth=auth,
         )
         url = self._url(url_path)
+        attempts = self.max_attempts if max_attempts is None else max_attempts
+        ends = None if total_timeout is None else time.monotonic() + total_timeout
         attempt = 0
         while True:
             attempt += 1
+            wait = self._left(ends, timeout or self.timeout)
             try:
                 if self._signing_key is not None and auth:
                     # Signed per attempt (fresh nonce and time), over the exact bytes sent.
-                    req = self._http.build_request(method, url, headers=hdrs, timeout=timeout or self.timeout, **kwargs)
+                    req = self._http.build_request(method, url, headers=hdrs, timeout=wait, **kwargs)
                     await req.aread()
                     sign_httpx_request(self._signing_key, req)
                     response = await self._http.send(req)
                 else:
-                    response = await self._http.request(
-                        method, url, headers=hdrs, timeout=timeout or self.timeout, **kwargs
-                    )
+                    response = await self._http.request(method, url, headers=hdrs, timeout=wait, **kwargs)
             except httpx.TransportError as exc:
-                if retriable and attempt < self.max_attempts:
-                    await self._sleep(self._delay(attempt, None))
+                delay = self._delay(attempt, None)
+                if retriable and attempt < attempts and self._in_time(ends, delay):
+                    await self._sleep(delay)
                     continue
                 raise AutessaConnectionError(
                     f"Could not reach Autessa: {exc}", code="CONNECTION_ERROR"
                 ) from exc
-            if response.status_code in RETRY_STATUSES and retriable and attempt < self.max_attempts:
-                await self._sleep(self._delay(attempt, response))
-                continue
+            if response.status_code in RETRY_STATUSES and retriable and attempt < attempts:
+                delay = self._delay(attempt, response)
+                if self._in_time(ends, delay):
+                    await self._sleep(delay)
+                    continue
             if response.status_code >= 400:
                 raise error_from_response(response, path=url_path)
             return response if raw else self._parse(response)

@@ -63,6 +63,9 @@ def test_says_which_feature_which_key_and_where_to_set_it():
         "so create a new one. Set it as AUTESSA_API_KEY, or pass api_key= to the client."
     )
     assert "Phone numbers permission" in key_hint_for("/clients/phone/numbers")
+    webinars = key_hint_for("/clients/webinars/list")
+    assert webinars.startswith("This key can't manage webinars (Webinars).")
+    assert "Webinars turned on" in webinars and "Webinars permission" in webinars
     assert key_hint_for("/clients/cards/intents") == (
         """This key can't pay with Agent Cards (Agent Cards). Agent Cards needs an API key a company admin creates in Settings > API keys with "Pay with Agent Cards" turned on, and a card bound to that key in Agent Cards. Set it as AUTESSA_API_KEY, or pass api_key= to the client."""
     )

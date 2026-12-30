@@ -47,6 +47,10 @@ Send SMS and email from your company's Autessa numbers and addresses.
 - `tools`: the agent tools on the same client (`messaging.tools.list()`, `messaging.tools.run(name, input)`), for other agent tools.
 - `AsyncMessaging`: the same, as coroutines.
 
+`session_id` ties the message to a conversation. To have an external agent's firewall config apply, send it with
+`firewall.run_autessa_tool(conversation_id, "send_sms", {"to": to, "body": body}, subject_id=...)` from `autessa-firewall`
+instead.
+
 If sending fails, you get `AgentToolError` with the reason. Messages go through your
 company's message tools, so the same rules and logs apply as in Autessa.
 

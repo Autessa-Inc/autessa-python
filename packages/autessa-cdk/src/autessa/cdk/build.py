@@ -21,6 +21,7 @@ from typing import Any
 import yaml
 
 from .constructs import APP_CAPABILITIES, Project
+from .firewall import firewall_problems
 from .wire import to_server_manifest
 
 __all__ = [
@@ -90,7 +91,6 @@ _REF_FIELDS = (
     "triggerRefs",
     "mcpServerRef",
     "autessaDbTableRef",
-    "firewallPolicyRef",
     "tableRef",
     "targetRef",
     "authSecretRef",
@@ -99,7 +99,7 @@ _REF_FIELDS = (
 
 
 #: What a project can name with ``{{ref:...}}``.
-_REFERABLE_KINDS = ("tables", "tools", "agents", "managers", "scheduledEvents", "webhooks", "mcpServers", "externalConnectors", "workQueues")
+_REFERABLE_KINDS = ("tables", "tools", "agents", "managers", "scheduledEvents", "webhooks", "mcpServers", "externalConnectors", "workQueues", "externalAgents")
 _REF_TOKEN = re.compile(r"\{\{\s*ref:([A-Za-z][A-Za-z0-9_.-]*)\s*\}\}")
 
 
@@ -134,8 +134,8 @@ def _check_references(manifest: Mapping[str, Any], files: Mapping[str, tuple[str
         for name in references_in(text):
             if name not in known:
                 problems.append(
-                    f"{where} names {{{{ref:{name}}}}}, which is not a project table, tool, agent, manager, "
-                    "schedule, webhook, MCP server or app."
+                    f"{where} names {{{{ref:{name}}}}}, which is not a project table, tool, agent, "
+                    "external agent, manager, schedule, webhook, MCP server, work queue or app."
                 )
 
     for tool in resources.get("tools") or []:
@@ -255,12 +255,43 @@ def manifest_schema() -> dict[str, Any]:
     return json.loads(text)
 
 
+#: Where each kind of resource has firewall settings.
+_FIREWALL_FIELDS = {
+    "agents": ("firewall", "permission", "voiceWatermark"),
+    "managers": ("voiceWatermark",),
+    "tools": ("authGate", "disclosure", "toolCallChecks"),
+}
+
+
+def _is_firewall_error(err: Any) -> bool:
+    """Whether a schema error is about firewall settings, which ``firewall_problems`` checks. The schema knows no variables
+    there, nor the null that puts a setting back to its default, and its messages repeat the value."""
+    at = list(err.absolute_path)
+    if at[:1] == ["firewallPolicies"]:
+        return True
+    if at[:1] != ["resources"] or len(at) < 2:
+        return False
+    if at[1] in ("externalAgents", "companyFirewallSettings"):
+        return err.validator != "required" and at[-1] != "logicalId"
+    return any(name in at[2:] for name in _FIREWALL_FIELDS.get(at[1], ()))
+
+
+def _check_firewall(manifest: Mapping[str, Any]) -> None:
+    """Refuse what the deploy API would about the firewall, in the same words."""
+    problems = firewall_problems(manifest)
+    if problems:
+        raise BuildError(" ".join(problems))
+
+
 def validate_manifest(manifest: Mapping[str, Any], schema: Mapping[str, Any] | None = None) -> None:
     """Check a manifest against the Manifest v2 schema. Raises :class:`BuildError` listing every problem."""
     import jsonschema
 
+    _check_firewall(manifest)
     validator = jsonschema.Draft202012Validator(schema or manifest_schema())
-    errors = sorted(validator.iter_errors(manifest), key=lambda e: list(e.absolute_path))
+    errors = sorted(
+        (e for e in validator.iter_errors(manifest) if not _is_firewall_error(e)), key=lambda e: list(e.absolute_path)
+    )
     if errors:
         lines = []
         for err in errors[:20]:
@@ -270,13 +301,60 @@ def validate_manifest(manifest: Mapping[str, Any], schema: Mapping[str, Any] | N
         raise BuildError("The manifest does not match the Manifest v2 schema:\n" + "\n".join(lines) + more)
 
 
+class _WordLoader(yaml.SafeLoader):
+    """Reads plain words as the other languages do. ON, OFF, YES and NO are text, and only ``true`` and ``false`` are
+    booleans; a date or a time such as 12:30 is text; and 010 is ten."""
+
+
+_YAML = "tag:yaml.org,2002:"
+_WordLoader.yaml_implicit_resolvers = {
+    k: [(tag, regex) for tag, regex in v if tag not in (_YAML + "bool", _YAML + "timestamp", _YAML + "int", _YAML + "float")]
+    for k, v in yaml.SafeLoader.yaml_implicit_resolvers.items()
+}
+for _tag, _pattern, _first in (
+    ("bool", r"^(?:true|True|TRUE|false|False|FALSE)$", "tTfF"),
+    ("int", r"^[-+]?[0-9]+$", "-+0123456789"),
+    ("float", r"^[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?$", "-+.0123456789"),
+):
+    _WordLoader.add_implicit_resolver(_YAML + _tag, re.compile(_pattern), list(_first))
+_WordLoader.add_constructor(_YAML + "int", lambda loader, node: int(loader.construct_scalar(node)))
+
+
+def _keep_firewall_words(data: dict[str, Any], words: dict[str, Any]) -> None:
+    """Put the firewall settings of ``words`` into ``data``, the same file read with YAML's older rules: there ``status: ON``
+    is ``true``. Everything else in the file stays as it was read."""
+
+    def copy_over(to: Any, source: Any, fields: Sequence[str]) -> None:
+        if isinstance(to, dict) and isinstance(source, dict):
+            to.update({name: source[name] for name in fields if name in source})
+
+    def inside(entry: Any, name: str) -> Any:
+        return entry.get(name) if isinstance(entry, dict) else None
+
+    resources_, theirs = data.get("resources"), words.get("resources")
+    if not isinstance(resources_, dict) or not isinstance(theirs, dict):
+        return
+    copy_over(resources_, theirs, ("externalAgents", "companyFirewallSettings"))
+    for kind, settings in (("agents", "agent"), ("managers", "manager"), ("tools", "tool")):
+        for entry, source in zip(resources_.get(kind) or [], theirs.get(kind) or []):
+            copy_over(entry, source, ("firewall",))
+            mine, other = inside(entry, settings), inside(source, settings)
+            if kind == "tools":
+                copy_over(mine, other, _FIREWALL_FIELDS["tools"])
+                continue
+            copy_over(inside(mine, "voiceConfig"), inside(other, "voiceConfig"), ("voiceWatermark",))
+            if kind == "agents" and isinstance(inside(mine, "tools"), list):
+                for tool, tool_source in zip(mine["tools"], other["tools"]):
+                    copy_over(tool, tool_source, ("permission",))
+
+
 def load_project(root: Path) -> tuple[dict[str, Any], str]:
     """Load the project in ``root`` and return (manifest fragment, config file name).
 
     ``autessa.config.py`` must create a :class:`Project` (named ``project`` or
     ``app``, or the only one it makes). ``autessa.yaml`` holds the same
-    shape as the manifest: ``metadata``, ``resources``, ``permissions``,
-    ``firewallPolicies`` and ``variables``.
+    shape as the manifest: ``metadata``, ``resources``, ``permissions`` and
+    ``variables``.
     """
     for name in CONFIG_FILES:
         path = root / name
@@ -291,9 +369,11 @@ def load_project(root: Path) -> tuple[dict[str, Any], str]:
                     raise BuildError(f"{name} must create one Project (call it `project`).")
                 project = found[0]
             return project.to_fragment(), name
-        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        text = path.read_text(encoding="utf-8")
+        data = yaml.safe_load(text) or {}
         if not isinstance(data, dict):
             raise BuildError(f"{name} must be a mapping.")
+        _keep_firewall_words(data, yaml.load(text, Loader=_WordLoader))  # noqa: S506 - a SafeLoader subclass
         if "project" in data and "metadata" not in data:
             data["metadata"] = {"name": data.pop("project")}
         return data, name
@@ -317,7 +397,6 @@ def _all_logical_ids(frag: Mapping[str, Any]) -> dict[str, str]:
     for kind, items in (frag.get("permissions") or {}).items():
         # Server-shaped grants and row-level security entries have no logicalId.
         add(kind, [i for i in items or [] if kind == "roles" or (isinstance(i, Mapping) and "logicalId" in i)])
-    add("firewallPolicies", frag.get("firewallPolicies"))
     add("apps", frag.get("apps"))
     return ids
 
@@ -372,7 +451,6 @@ def _check_refs(frag: Mapping[str, Any], ids: Mapping[str, str]) -> None:
         tables = [e.get("table") for e in (frag.get("resources") or {}).get(kind) or []]
         for twice in sorted({str(t) for t in tables if tables.count(t) > 1}):
             problems.append(f"The table {twice!r} has two {called}")
-    walk(frag.get("firewallPolicies"), "")
     perms = frag.get("permissions") or {}
     walk(perms.get("rowLevelSecurity"), "")
     for grant in perms.get("grants") or []:
@@ -617,7 +695,7 @@ def work_queue_grant_refusal(logical_id: str) -> str:
 #: Resource kinds that have no sharing, so no grant may name them.
 _UNSHARED_KINDS = (
     "content", "upgradeSteps", "liveCounts", "changeLogs", "bucketFeeds", "checks", "uploadTables", "notifyTargets",
-    "metrics", "alarms", "archives",
+    "metrics", "alarms", "archives", "externalAgents", "companyFirewallSettings",
 )
 _SECRET_GRANT_LEVELS = (
     "Secrets are shared for use: give USE, or REVEAL on a secret marked revealable. Manage a secret in Autessa."
@@ -631,8 +709,8 @@ def _grant_refusal(logical_id: str, kind: str | None, level: Any) -> str | None:
 
     A secretRef takes VIEW or USE (READ and WRITE are the same: Use) or REVEAL; an app key takes VIEW or USE; REVEAL is
     only for secretRefs; and content, upgrade steps, live counts, change logs, bucket feeds, checks, upload tables,
-    notify targets, metrics and alarms have no sharing. Whether a secret is sealed is known only in the tenant: the
-    deploy preview refuses REVEAL on one.
+    notify targets, metrics, alarms, external agents and Company Firewall Settings have no sharing. Whether a secret is
+    sealed is known only in the tenant: the deploy preview refuses REVEAL on one.
     """
     if kind in _UNSHARED_KINDS:
         return (
@@ -865,6 +943,7 @@ def build(root: Path | str = ".", *, skip_build: bool = False, fragment: Mapping
         frag, files=file_refs, apps=apps, source_hash=lambda p: by_path.get(Path(p).as_posix())
     )
     _check_role_permissions(manifest, warnings)
+    _check_firewall({**manifest, "firewallPolicies": frag.get("firewallPolicies")})
     _check_references(manifest, files)
     validate_manifest(manifest)
     return BuildResult(manifest=manifest, files=files, warnings=app_warnings + warnings)

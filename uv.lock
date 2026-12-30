@@ -22,6 +22,7 @@ members = [
     "autessa-bank",
     "autessa-cards",
     "autessa-cdk",
+    "autessa-connectors",
     "autessa-core",
     "autessa-evals",
     "autessa-firewall",
@@ -32,6 +33,7 @@ members = [
     "autessa-redact",
     "autessa-sdk",
     "autessa-synth",
+    "autessa-webinars",
 ]
 
 [[package]]
@@ -77,7 +79,7 @@ wheels = [
 
 [[package]]
 name = "autessa"
-version = "0.4.2"
+version = "0.5.0"
 source = { editable = "packages/autessa" }
 dependencies = [
     { name = "autessa-sdk" },
@@ -152,6 +154,16 @@ requires-dist = [
     { name = "jsonschema", specifier = ">=4.21,<5" },
     { name = "pyyaml", specifier = ">=6.0,<7" },
 ]
+
+[[package]]
+name = "autessa-connectors"
+source = { editable = "packages/autessa-connectors" }
+dependencies = [
+    { name = "autessa-core" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "autessa-core", editable = "packages/autessa-core" }]
 
 [[package]]
 name = "autessa-core"
@@ -236,6 +248,7 @@ dev = [
     { name = "autessa-bank" },
     { name = "autessa-cards" },
     { name = "autessa-cdk" },
+    { name = "autessa-connectors" },
     { name = "autessa-core", extra = ["signing"] },
     { name = "autessa-evals" },
     { name = "autessa-firewall", extra = ["testing"] },
@@ -245,6 +258,7 @@ dev = [
     { name = "autessa-redact" },
     { name = "autessa-sdk" },
     { name = "autessa-synth" },
+    { name = "autessa-webinars" },
     { name = "datamodel-code-generator" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
@@ -261,6 +275,7 @@ dev = [
     { name = "autessa-bank", editable = "packages/autessa-bank" },
     { name = "autessa-cards", editable = "packages/autessa-cards" },
     { name = "autessa-cdk", editable = "packages/autessa-cdk" },
+    { name = "autessa-connectors", editable = "packages/autessa-connectors" },
     { name = "autessa-core", extras = ["signing"], editable = "packages/autessa-core" },
     { name = "autessa-evals", editable = "packages/autessa-evals" },
     { name = "autessa-firewall", extras = ["testing"], editable = "packages/autessa-firewall" },
@@ -270,6 +285,7 @@ dev = [
     { name = "autessa-redact", editable = "packages/autessa-redact" },
     { name = "autessa-sdk", editable = "packages/autessa-sdk" },
     { name = "autessa-synth", editable = "packages/autessa-synth" },
+    { name = "autessa-webinars", editable = "packages/autessa-webinars" },
     { name = "datamodel-code-generator", specifier = ">=0.26" },
     { name = "pytest", specifier = ">=8.0" },
     { name = "pytest-asyncio", specifier = ">=0.24" },
@@ -304,6 +320,7 @@ dependencies = [
     { name = "autessa-approvals" },
     { name = "autessa-bank" },
     { name = "autessa-cards" },
+    { name = "autessa-connectors" },
     { name = "autessa-core" },
     { name = "autessa-evals" },
     { name = "autessa-firewall" },
@@ -312,6 +329,7 @@ dependencies = [
     { name = "autessa-rag" },
     { name = "autessa-redact" },
     { name = "autessa-synth" },
+    { name = "autessa-webinars" },
 ]
 
 [package.metadata]
@@ -320,6 +338,7 @@ requires-dist = [
     { name = "autessa-approvals", editable = "packages/autessa-approvals" },
     { name = "autessa-bank", editable = "packages/autessa-bank" },
     { name = "autessa-cards", editable = "packages/autessa-cards" },
+    { name = "autessa-connectors", editable = "packages/autessa-connectors" },
     { name = "autessa-core", editable = "packages/autessa-core" },
     { name = "autessa-evals", editable = "packages/autessa-evals" },
     { name = "autessa-firewall", editable = "packages/autessa-firewall" },
@@ -328,11 +347,22 @@ requires-dist = [
     { name = "autessa-rag", editable = "packages/autessa-rag" },
     { name = "autessa-redact", editable = "packages/autessa-redact" },
     { name = "autessa-synth", editable = "packages/autessa-synth" },
+    { name = "autessa-webinars", editable = "packages/autessa-webinars" },
 ]
 
 [[package]]
 name = "autessa-synth"
 source = { editable = "packages/autessa-synth" }
+dependencies = [
+    { name = "autessa-core" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "autessa-core", editable = "packages/autessa-core" }]
+
+[[package]]
+name = "autessa-webinars"
+source = { editable = "packages/autessa-webinars" }
 dependencies = [
     { name = "autessa-core" },
 ]

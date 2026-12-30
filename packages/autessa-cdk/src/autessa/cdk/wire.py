@@ -7,7 +7,7 @@ The deploy API applies resources in the marketplace bundle shape: each resource 
 agents an ``agent`` with ``toolRefs``. Types carry their ``.as`` source by hash, secret
 references only a name, and phone numbers a ``number`` or ``requirement`` plus ``routing``. Apps go in the top-level ``apps`` list as source
 files, grants name their principal by type, row-level security is written per table and
-role, and firewall settings are attached to agents.
+role, and an agent's firewall config is next to its ``agent``.
 
 Entries that already have the server's shape (for example a pulled ``autessa.yaml``)
 pass through unchanged.
@@ -47,6 +47,8 @@ RESOURCE_KINDS = (
     "metrics",
     "alarms",
     "archives",
+    "externalAgents",
+    "companyFirewallSettings",
 )
 
 _PRINCIPAL_TYPES = {"ROLE": "ROLE", "GROUP": "TEAM", "TEAM": "TEAM", "MEMBER": "USER", "USER": "USER", "COMPANY": "COMPANY"}
@@ -333,7 +335,7 @@ def to_server_manifest(
     """Build the deploy API's Manifest v2 from a project fragment.
 
     Args:
-        frag: The fragment (``metadata``, ``resources``, ``permissions``, ``firewallPolicies``, ``variables``).
+        frag: The fragment (``metadata``, ``resources``, ``permissions``, ``variables``).
         files: Every file by content hash: ``[{path, hash, size}]``.
         apps: The apps, already turned into ``{logicalId, name, description, files, publish}`` and any of
             ``entry``, ``customDomain`` and ``auth``.
@@ -350,8 +352,6 @@ def to_server_manifest(
         triggers_by_table.setdefault(str(trg.get("tableRef")), []).append(trg)
     res_in.pop("customApps", None)
 
-    policies = {p["logicalId"]: p for p in frag.get("firewallPolicies") or [] if "agent" not in p}
-    firewall: list[dict[str, Any]] = [dict(p) for p in frag.get("firewallPolicies") or [] if "agent" in p]
     resources: dict[str, Any] = {}
     for kind in RESOURCE_KINDS:
         items = res_in.pop(kind, None) or []
@@ -371,11 +371,6 @@ def to_server_manifest(
                 out.append(_phone_number(item))
             elif kind == "agents":
                 agent = dict(item)
-                ref = agent.pop("firewallPolicyRef", None)
-                if ref:
-                    policy = policies.get(ref)
-                    setting = (policy or {}).get("policy") or (policy or {}).get("setting") or {}
-                    firewall.append({"logicalId": f"{ref}.{agent['logicalId']}", "agent": agent["logicalId"], "setting": setting})
                 if agent.get("name") and isinstance(agent.get("agent", {}), dict):
                     # The agent's name belongs to its settings, as the deploy creates it from them.
                     agent["agent"] = {"name": agent.pop("name"), **(agent.get("agent") or {})}
@@ -394,10 +389,6 @@ def to_server_manifest(
     for kind in res_in:
         if res_in[kind]:
             warnings.append(f"resources.{kind} is not a kind the deploy API takes; skipped.")
-    attached = {f["logicalId"].split(".", 1)[0] for f in firewall}
-    for lid in policies:
-        if lid not in attached:
-            warnings.append(f"Firewall policy {lid} is not used by any agent; skipped.")
 
     metadata = dict(frag.get("metadata") or {})
     manifest: dict[str, Any] = {"schemaVersion": 2}
@@ -411,8 +402,6 @@ def to_server_manifest(
     perms = _permissions(frag.get("permissions") or {}, warnings)
     if perms:
         manifest["permissions"] = perms
-    if firewall:
-        manifest["firewallPolicies"] = firewall
     variables = _variables(frag.get("variables"))
     if variables:
         manifest["variables"] = variables

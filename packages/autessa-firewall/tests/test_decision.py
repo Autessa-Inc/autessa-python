@@ -12,10 +12,12 @@ from autessa.core import (
     AuthError,
     AutessaConnectionError,
     AutessaError,
+    BudgetError,
     ConfigError,
     PermissionDeniedError,
     RateLimitError,
     ServerError,
+    ValidationError,
 )
 from autessa.firewall import AsyncFirewall, Decision, Firewall, Hold, InspectResult, decide, fail_mode_applies, stops
 
@@ -45,13 +47,13 @@ def test_instructions_win_over_the_action():
 
 
 def test_a_hold_waits_only_for_what_the_caller_can_wait_for():
-    approval = verdict("REQUIRE_APPROVAL", hold("APPROVE"), {"type": "synthetic_tool_result", "text": "Waiting."})
+    approval = verdict("WAIT_FOR_APPROVAL", hold("APPROVE"), {"type": "synthetic_tool_result", "text": "Waiting."})
     waits = decide(approval, phase="TOOL_CALL", can_approve=True)
     assert (waits.proceed, waits.hold, waits.tool_result) == (False, Hold("APPROVE", "h_1"), "Waiting.")
     for options in ({}, {"can_verify": True}):
         # The fallback replaces the whole list.
         assert decide(approval, phase="TOOL_CALL", **options) == Decision(proceed=False, tool_result="This can't be done.")
-    verify = verdict("CHALLENGE", hold("VERIFY"))
+    verify = verdict("VERIFY_FIRST", hold("VERIFY"))
     assert decide(verify, phase="TOOL_CALL", can_verify=True).hold == Hold("VERIFY", "h_1")
     assert decide(verify, phase="TOOL_CALL", can_approve=True).hold is None
 
@@ -89,12 +91,12 @@ def test_withheld_tools_are_left_out_and_the_turn_goes_on():
 def test_without_instructions_the_action_table_decides():
     d = decide({"action": "BLOCK", "enforced": True, "safeReply": "Policy reply."}, phase="USER_INPUT")
     assert (d.reply, d.tombstone, d.stop_turn) == ("Policy reply.", "[message removed by policy]", True)
-    challenge = {"action": "CHALLENGE", "challenge": {"challengeId": "ch"}}
+    challenge = {"action": "VERIFY_FIRST", "challenge": {"challengeId": "ch"}}
     assert decide(challenge, phase="TOOL_CALL", can_verify=True).hold == Hold("VERIFY", "ch")
     assert decide(challenge, phase="TOOL_RESULT", can_verify=True).tool_result == "Result removed by policy."
-    approval = {"action": "REQUIRE_APPROVAL", "eventId": "ap"}
+    approval = {"action": "WAIT_FOR_APPROVAL", "eventId": "ap"}
     assert decide(approval, phase="TOOL_CALL", can_approve=True).hold == Hold("APPROVE", "ap")
-    assert decide({"action": "FLAG", "withheldTools": ["a"]}, phase="TOOL_DEFINITIONS").withheld_tools == ["a"]
+    assert decide({"action": "MONITOR", "withheldTools": ["a"]}, phase="TOOL_DEFINITIONS").withheld_tools == ["a"]
     assert decide({"action": "BLOCK", "enforced": False}, phase="TOOL_CALL").proceed
     with pytest.raises(TypeError):
         decide(None)
@@ -105,12 +107,17 @@ def test_without_instructions_the_action_table_decides():
     [
         (AutessaConnectionError("x", code="CONNECTION_ERROR"), True),
         (ServerError("x", status=500, code="SERVER_ERROR"), True),
-        (RateLimitError("x", status=429, code="SESSION_RATE_LIMITED"), True),
+        (RateLimitError("x", status=429, code="SESSION_RATE_LIMITED"), False),
+        (RateLimitError("x", status=429, code="RATE_LIMITED"), False),
+        (AutessaError("x", status=408, code="REQUEST_TIMEOUT"), False),
         (TimeoutError(), True),
         (asyncio.TimeoutError(), True),
         (ServerError("x", status=503, code="SESSION_CHECK_UNAVAILABLE"), False),
         (PermissionDeniedError("x", status=403, code="SESSION_INVALID"), False),
         (AutessaError("x", status=200, code="BAD_RESPONSE"), False),
+        (ServerError("x", status=503, code="STEP_STILL_HELD"), False),
+        (ValidationError("x", status=400, code="FIREWALL_ID_MISSING"), False),
+        (BudgetError("x", status=402, code="BUDGET_EXCEEDED"), False),
         (AuthError("x", status=401, code="UNAUTHORIZED"), False),
         (ConfigError("x", code="SESSION_SECRET_INVALID"), False),
         (ConfigError("x", code="NO_API_KEY"), False),
@@ -136,7 +143,7 @@ def test_fail_mode_applies(err, applies):
         httpx.Response(200, json={"enforced": True, "reasons": []}),
         httpx.Response(200, json={"action": 7}),
         httpx.Response(200, json={"action": "ALLOW", "errors": ["upstream failed"]}),
-        httpx.Response(200, json={"action": "ALLOW", "findings": "none", "secretField": "do-not-leak"}),
+        httpx.Response(200, json={"errors": ["x"], "secretField": "do-not-leak"}),
     ],
 )
 @respx.mock
@@ -144,9 +151,9 @@ async def test_an_answer_that_is_not_a_verdict_raises(opts, kind, response):
     respx.post(f"{BASE}/clients/aaf/inspect").mock(return_value=response)
     with pytest.raises(AutessaError) as err:
         if kind == "sync":
-            Firewall(**opts).check_input(SID, "hello")
+            Firewall(**opts, firewall_id="fw_test").check_input(SID, "hello")
         else:
-            await AsyncFirewall(**opts).check_input(SID, "hello")
+            await AsyncFirewall(**opts, firewall_id="fw_test").check_input(SID, "hello")
     assert err.value.code == "BAD_RESPONSE" and not fail_mode_applies(err.value)
     assert "AUTESSA_BASE_URL" in str(err.value) and "do-not-leak" not in str(err.value)
 
@@ -154,4 +161,4 @@ async def test_an_answer_that_is_not_a_verdict_raises(opts, kind, response):
 @respx.mock
 def test_an_empty_errors_list_is_no_error(opts):
     respx.post(f"{BASE}/clients/aaf/inspect").mock(return_value=httpx.Response(200, json={"action": "ALLOW", "errors": []}))
-    assert Firewall(**opts).check_input(SID, "hello").allowed
+    assert Firewall(**opts, firewall_id="fw_test").check_input(SID, "hello").allowed

@@ -10,7 +10,7 @@ import respx
 
 from autessa.core import ValidationError
 from autessa.firewall import AsyncFirewall, Firewall, InspectResult, stops
-from autessa.firewall import _firewall
+from autessa.firewall import _result
 
 BASE = "https://api.test"
 SID = "aafs1.test.signed.1.sig"  # already signed, so no session is started
@@ -23,7 +23,7 @@ NO_SUBJECT = (
 @pytest.fixture(autouse=True)
 def fresh_warning_log(monkeypatch):
     """Each test starts as a new process would: no warning logged yet."""
-    monkeypatch.setattr(_firewall, "_logged_warnings", set())
+    monkeypatch.setattr(_result, "_logged", set())
 
 
 def _warnings_logged(caplog):
@@ -38,7 +38,7 @@ def _inspect(*responses):
 def test_a_response_with_warnings_parses_and_logs_them(opts, caplog):
     caplog.set_level(logging.WARNING, logger="autessa.firewall")
     _inspect({"action": "ALLOW", "enforced": True, "warnings": [NO_SUBJECT]})
-    result = Firewall(**opts).check_input(SID, "hello")
+    result = Firewall(**opts, firewall_id="fw_test").check_input(SID, "hello")
     assert result.allowed
     assert result.warnings == [NO_SUBJECT]
     assert _warnings_logged(caplog) == [f"Firewall inspect warning: {NO_SUBJECT}"]
@@ -47,10 +47,10 @@ def test_a_response_with_warnings_parses_and_logs_them(opts, caplog):
 @respx.mock
 def test_a_response_without_warnings_parses_and_logs_nothing(opts, caplog):
     caplog.set_level(logging.WARNING, logger="autessa.firewall")
-    _inspect({"action": "FLAG", "enforced": True, "reasons": ["PROMPT_INJECTION"]}, {"action": "ALLOW", "warnings": None})
-    fw = Firewall(**opts)
+    _inspect({"action": "MONITOR", "enforced": True, "reasons": ["PROMPT_INJECTION"]}, {"action": "ALLOW", "warnings": None})
+    fw = Firewall(**opts, firewall_id="fw_test")
     flagged = fw.check_input(SID, "hello")
-    assert flagged.action == "FLAG" and flagged.warnings is None
+    assert flagged.action == "MONITOR" and flagged.warnings is None
     assert fw.check_input(SID, "hi").warnings is None
     assert _warnings_logged(caplog) == []
 
@@ -70,7 +70,7 @@ def test_warnings_that_are_not_strings_never_fail_the_check(opts, caplog):
         {"action": "ALLOW", "warnings": {"code": "NO_SUBJECT"}},
         {"action": "ALLOW", "warnings": "just one"},
     )
-    fw = Firewall(**opts)
+    fw = Firewall(**opts, firewall_id="fw_test")
     blocked = fw.check_input(SID, "hello")
     assert blocked.blocked and blocked.warnings == [NO_SUBJECT, "plain"]
     assert fw.check_input(SID, "hi").warnings is None
@@ -84,11 +84,11 @@ def test_each_distinct_warning_is_logged_once_per_process(opts, caplog):
     a, b = "Warning A.", "Warning B."
     _inspect({"action": "ALLOW", "warnings": [a]}, {"action": "ALLOW", "warnings": [a, b]},
              {"action": "ALLOW", "warnings": [b]}, {"action": "ALLOW", "warnings": [a]})
-    fw = Firewall(**opts)
+    fw = Firewall(**opts, firewall_id="fw_test")
     fw.check_input(SID, "one")
     fw.check_tool_call(SID, "lookup", {})
     fw.check_output(SID, "reply")
-    Firewall(**opts).check_input(SID, "another client")
+    Firewall(**opts, firewall_id="fw_test").check_input(SID, "another client")
     assert _warnings_logged(caplog) == ["Firewall inspect warning: Warning A.", "Firewall inspect warning: Warning B."]
 
 
@@ -96,7 +96,7 @@ def test_each_distinct_warning_is_logged_once_per_process(opts, caplog):
 async def test_async_inspect_logs_warnings_too(opts, caplog):
     caplog.set_level(logging.WARNING, logger="autessa.firewall")
     _inspect({"action": "ALLOW", "warnings": [NO_SUBJECT]})
-    result = await AsyncFirewall(**opts).check_input(SID, "hello")
+    result = await AsyncFirewall(**opts, firewall_id="fw_test").check_input(SID, "hello")
     assert result.warnings == [NO_SUBJECT]
     assert len(_warnings_logged(caplog)) == 1
 
@@ -106,17 +106,17 @@ def test_an_unknown_request_field_is_a_validation_error_with_the_server_message(
     message = "Unknown field `toolArgs`. Did you mean `args`?"
     respx.post(f"{BASE}/clients/aaf/inspect").mock(return_value=httpx.Response(400, json={"errors": [message]}))
     with pytest.raises(ValidationError) as err:
-        Firewall(**opts).check_tool_call(SID, "refund", {"amount": 1})
+        Firewall(**opts, firewall_id="fw_test").check_tool_call(SID, "refund", {"amount": 1})
     assert err.value.status == 400
     assert message in str(err.value)
 
 
 @respx.mock
-def test_require_approval_event_id_passes_through_unchanged_on_each_check(opts):
+def test_the_approval_id_passes_through_unchanged_on_each_check(opts):
     """Pass-through only: the mock returns the same ID twice. Keeping it stable on retry is the server's job."""
-    held = {"action": "REQUIRE_APPROVAL", "enforced": True, "reasons": ["EXFIL_HOST"], "eventId": "evt_approval_1"}
+    held = {"action": "WAIT_FOR_APPROVAL", "enforced": True, "reasons": ["EXFIL_HOST"], "eventId": "evt_approval_1"}
     _inspect(held, held)
-    fw = Firewall(**opts)
+    fw = Firewall(**opts, firewall_id="fw_test")
     first = fw.check_tool_call(SID, "send_email", {"to": "a@example.test"})
     retry = fw.check_tool_call(SID, "send_email", {"to": "a@example.test"})
     assert first.needs_approval and first.event_id == "evt_approval_1"
@@ -130,7 +130,7 @@ def test_tool_withheld_and_approval_rejected_pass_through_as_block_reasons(opts)
          "findings": [{"code": "TOOL_WITHHELD", "action": "BLOCK"}]},
         {"action": "BLOCK", "enforced": True, "reasons": ["APPROVAL_REJECTED"], "eventId": "evt_approval_1"},
     )
-    fw = Firewall(**opts)
+    fw = Firewall(**opts, firewall_id="fw_test")
     withheld = fw.check_tool_call(SID, "export_notes", {})
     assert withheld.blocked and withheld.reasons == ["TOOL_WITHHELD"] and stops(withheld)
     rejected = fw.check_tool_call(SID, "send_email", {"to": "a@example.test"})
@@ -141,8 +141,8 @@ def test_tool_withheld_and_approval_rejected_pass_through_as_block_reasons(opts)
 def test_a_reason_this_version_does_not_know_passes_through_and_the_action_still_decides(opts):
     reasons = ["SENSITIVE_DATA_OUT", "A_REASON_ADDED_LATER"]
     verdict = {"enforced": True, "reasons": reasons, "findings": [{"code": r} for r in reasons]}
-    _inspect({"action": "FLAG", **verdict}, {"action": "BLOCK", **verdict})
-    firewall = Firewall(**opts)
+    _inspect({"action": "MONITOR", **verdict}, {"action": "BLOCK", **verdict})
+    firewall = Firewall(**opts, firewall_id="fw_test")
     flagged = firewall.check_tool_call(SID, "post_message", {})
     assert flagged.reasons == reasons and not stops(flagged)
     blocked = firewall.check_tool_call(SID, "post_message", {})

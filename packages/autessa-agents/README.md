@@ -51,22 +51,35 @@ print(agents.send(first.conversation_id, "When will it arrive?").reply)
    It should arrive on Thursday.
    ```
 
+## Say who is using the agent
+
+```python
+reply = agents.start("agt_7Qk2", "Where is my order?", subject_id="customer-42")
+```
+
+`subject_id` is your own ID for the person, at most 200 characters. With it, they stay the same person in all their conversations with your agents: they can verify with the authenticator app they set up under this ID (`totp.enroll` in `autessa-firewall`), and wrong answers, lockouts and limits for each person count for them. Without it, each conversation counts by itself.
+
+- **Only from your own server,** with an API key that isn't allowed on any website. Otherwise the call is refused (400). Take the ID from your own sign-in, never from the browser.
+- **It can't change later in the conversation.** When the person changes, start a new one.
+- **It isn't `external_id`.** That one only reaches the agent's tools, and doesn't tell Autessa who the person is.
+- **Two of your apps that use the same ID** mean the same person.
+
 ## Reference
 
-- `start(agent_id, message, external_id=None, metadata=None, attachments=None)`: opens a conversation and sends
+- `start(agent_id, message, subject_id=None, external_id=None, metadata=None, attachments=None)`: opens a conversation and sends
   its first message. Returns an `AgentReply` with `conversation_id`, `reply` (the text) and `output` (every part).
 - `send(conversation_id, message, attachments=None, prompt_variables=None, environment_variables=None, output_mode=None, agent_id=None)`: one turn. `agent_id`
   is needed only for a conversation this client didn't start.
 - `get(conversation_id)`, `status(conversation_id)` (`IN_PROGRESS`, `CLOSED` or `NOT_FOUND`),
   `close(conversation_id)`, `revive(conversation_id)`.
-- `create(agent_id)`: opens a conversation with no first message and returns its id.
+- `create(agent_id, subject_id=None)`: opens a conversation with no first message and returns its id.
 - `upload_file(agent_id, path_or_bytes)`, `upload_image(...)`, `upload_audio(agent_id, wav, sample_rate=None)`:
   upload, then pass the result in `attachments=[...]`. Bytes need `file_name=` or `extension=`.
-- `conversation(agent_id)`: a `Conversation` with `send`, `get`, `status`, `revive` and `close`; leaving a `with`
+- `conversation(agent_id, subject_id=None)`: a `Conversation` with `send`, `get`, `status`, `revive` and `close`; leaving a `with`
   block closes it.
 - `AsyncAgents` and `AsyncConversation`: the same, as coroutines.
 
-The agent's own firewall policy runs on Autessa on every turn. A failed call raises `AutessaError` (or a subtype);
+The agent's own firewall runs on Autessa on every turn. A failed call raises `AutessaError` (or a subtype);
 a turn the agent answers with errors raises `AgentError`.
 
 ## License

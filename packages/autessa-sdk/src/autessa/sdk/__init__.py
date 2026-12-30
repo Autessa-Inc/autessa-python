@@ -17,11 +17,27 @@ from __future__ import annotations
 
 import sys as _sys
 
-from autessa import agents, approvals, bank, cards, core, evals, firewall, messaging, phone, rag, redact, synth
+from autessa import (
+    agents,
+    approvals,
+    bank,
+    cards,
+    connectors,
+    core,
+    evals,
+    firewall,
+    messaging,
+    phone,
+    rag,
+    redact,
+    synth,
+    webinars,
+)
 from autessa.agents import AgentReply, Agents, AsyncAgents, AsyncConversation, Conversation
 from autessa.approvals import Approvals, AsyncApprovals
 from autessa.bank import AsyncBank, AsyncPayments, Bank, Payments
 from autessa.cards import AsyncAutessaCards, AutessaCards, CardDetails
+from autessa.connectors import AsyncConnectors, Connectors
 from autessa.core import (
     AgentToolError,
     AsyncAutessaClient,
@@ -55,8 +71,9 @@ from autessa.phone import AsyncPhone, Phone
 from autessa.rag import AsyncRag, Rag
 from autessa.redact import AsyncRedact, Redact
 from autessa.synth import AsyncSynth, Synth
+from autessa.webinars import AsyncWebinars, Webinars, embed_snippet
 
-__version__ = "0.4.2"
+__version__ = "0.5.0"
 
 #: The feature modules, also importable as ``autessa.sdk.<name>``.
 FEATURES = {
@@ -66,9 +83,11 @@ FEATURES = {
     "rag": rag,
     "messaging": messaging,
     "phone": phone,
+    "webinars": webinars,
     "evals": evals,
     "approvals": approvals,
     "bank": bank,
+    "connectors": connectors,
     "cards": cards,
     "agents": agents,
     "synth": synth,
@@ -86,13 +105,17 @@ __all__ = [
     "rag",
     "messaging",
     "phone",
+    "webinars",
     "evals",
     "approvals",
     "bank",
+    "connectors",
     "cards",
     "agents",
     "synth",
     # Feature clients
+    "Connectors",
+    "AsyncConnectors",
     "Firewall",
     "AsyncFirewall",
     "InspectResult",
@@ -108,6 +131,9 @@ __all__ = [
     "AsyncMessaging",
     "Phone",
     "AsyncPhone",
+    "Webinars",
+    "AsyncWebinars",
+    "embed_snippet",
     "Evals",
     "AsyncEvals",
     "Approvals",

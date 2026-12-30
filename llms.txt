@@ -18,9 +18,11 @@ Install: `pip install autessa-sdk` (every feature; `pip install autessa` is the 
 - packages/autessa-rag/README.md
 - packages/autessa-messaging/README.md
 - packages/autessa-phone/README.md
+- packages/autessa-webinars/README.md
 - packages/autessa-evals/README.md
 - packages/autessa-approvals/README.md
 - packages/autessa-bank/README.md
+- packages/autessa-connectors/README.md
 - packages/autessa-cards/README.md
 - packages/autessa-agents/README.md
 - packages/autessa-synth/README.md
@@ -34,7 +36,10 @@ Install: `pip install autessa-sdk` (every feature; `pip install autessa` is the 
 - Key: the AUTESSA_API_KEY environment variable (the CDK uses deploy keys). Which key for which package: README.md#keys.
 - Server: https://api.autessa.com, or AUTESSA_BASE_URL.
 - Extra headers for a proxy or gateway in front of the API: AUTESSA_EXTRA_HEADERS, a JSON object of names to values, or the client's `headers=` option.
-- Until your company has a firewall policy, the firewall checks nothing: the action is ALLOW and `warnings` says so. Give every check your own conversation id (8 bytes or more, not a placeholder) and follow `result.decide()`.
+- Connectors (autessa-connectors, scripts' connector.request): connect any service with an API. A setup says how to connect and may carry custom logic; a connection is made with it. Both are private until shared. Call the service with connectors.request(connector_id, path); never handle the token yourself.
+- Webinars (autessa-webinars): the key acts as its owner, who needs the Webinars permission; a developer key, or an API key with Webinars turned on. update() reads first and merges. embed_snippet(embed_url, view=) gives the HTML for your own page; only https /embed/webinar/<id> links are accepted. add_webhook() returns the signing secret once; check each call with verify_webhook_signature(secret, timestamp, raw_body, signature_header) before parsing. save_teleprompter() raises ScriptChangedError (409 SCRIPT_CHANGED) when someone saved since base_version. Stage actions (raise hand, invite) are live-room only, not API methods.
+- Firewall (autessa-firewall): every check needs the external agent's firewall ID (AUTESSA_FIREWALL_ID, or `Firewall(firewall_id=...)`), your own conversation id (8 bytes or more, not a placeholder) and the person's subject_id from your server, never from the model or the browser. Follow `result.decide()`; anything unknown stops. For tool calls use `run_tool`, which checks the call, asks the person to verify, runs the tool once with the arguments it may have, and checks the result. A new firewall config only records (MONITOR).
+- Firewall in the CDK (autessa-cdk): each agent has its own config, `firewall=` on the Agent, for example `{"userInputs": {"promptInjection": "BLOCK"}}`. `ExternalAgent(project, "VoiceBot", firewall={...})` is an agent in your own app; its firewallId is `{{ref:VoiceBot}}`. `permission` goes next to a tool in the agent's `tools`: `{"tool": refund, "permission": "WAIT_FOR_APPROVAL"}`; `auth_gate`, `disclosure` and `tool_call_checks` on the Tool; company-wide verification in `CompanyFirewallSettings`. FirewallPolicy is gone. A passphrase is only named, never written in a project.
 
 ## Related
 - All Autessa open source: https://autessa-inc.github.io/ (llms.txt: https://autessa-inc.github.io/llms.txt)

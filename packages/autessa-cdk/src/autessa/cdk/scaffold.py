@@ -24,7 +24,7 @@ def agent_logical_id(name: str) -> str:
     return base if base.endswith("Agent") else base + "Agent"
 
 
-_CONFIG = '''"""The {name} project: one agent, the tool it calls, and the firewall that guards it."""
+_CONFIG = '''"""The {name} project: one agent with its firewall config, and the tool it calls."""
 
 from autessa.cdk import Agent, Project, Tool
 
@@ -40,6 +40,8 @@ lookup = Tool(
         "properties": {{"orderId": {{"type": "string", "description": "The order id, like A1."}}}},
         "required": ["orderId"],
     }},
+    # Stops a result that has hidden instructions for the agent in it.
+    tool_call_checks={{"promptInjectionInResults": "BLOCK"}},
 )
 
 Agent(
@@ -49,7 +51,8 @@ Agent(
     "and never guess a status.",
     model="small",
     tools=[lookup],
-    firewall={{"mode": "ENFORCE", "failMode": "CLOSED"}},
+    # Stops a message that tries to give the agent new instructions. Every setting that isn't here only records, or is off.
+    firewall={{"userInputs": {{"promptInjection": "BLOCK"}}}},
 )
 '''
 
@@ -111,7 +114,7 @@ cases:
 _README = """# {name}
 
 An Autessa agent built with the Autessa CDK: `{agent}` answers order questions with the `LookupOrder`
-tool, guarded by the firewall (its `firewall=` setting). Everything is in `autessa.config.py`.
+tool, with its own firewall config (`firewall=`). Everything is in `autessa.config.py`.
 
 ## Try it
 
@@ -148,7 +151,7 @@ tool, guarded by the firewall (its `firewall=` setting). Everything is in `autes
 
 ## Files
 
-- `autessa.config.py`: the agent, its tool and its firewall setting.
+- `autessa.config.py`: the agent, its firewall config and its tool.
 - `tools/lookup.as`: the tool's AutessaScript.
 - `autessa.stages.yaml`: where it deploys.
 - `tests/agent.test.yaml`: the offline tests.

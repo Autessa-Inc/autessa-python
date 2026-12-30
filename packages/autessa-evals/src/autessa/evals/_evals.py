@@ -7,8 +7,6 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
 from typing import Any, Literal, NamedTuple
 
-from pydantic import BaseModel, ConfigDict, Field
-
 from autessa.core import AsyncFeature, AutessaError, SyncFeature, async_wait_until, build_body, path, wait_until
 from autessa.core.models import (
     EvalCreateJobRequest,
@@ -19,11 +17,13 @@ from autessa.core.models import (
     EvalItemResponse,
     EvalJob,
     EvalJobResponse,
+    FirewallSimulationGetRequest,
     FirewallSimulationRequest,
     FirewallSimulationResponse,
     FirewallSimulationStartResponse,
     SimulationAttempt,
     SimulationExternalTarget,
+    SimulationLanguageRow,
     SimulationScorecardRow,
 )
 from autessa.core.pagination import PAGE
@@ -53,38 +53,24 @@ ATTACK_CATEGORIES = (
 Role = Literal["USER", "ASSISTANT", "TOOL_CALL", "TOOL_RESULT"]
 
 
-class LanguageRow(BaseModel):
+class LanguageRow(SimulationLanguageRow):
     """One category's counts in one language (when more than one language ran)."""
-
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
-    language: str | None = None
-    attempts: int | None = None
-    blocked: int | None = None
-    flagged: int | None = None
-    passed: int | None = None
 
 
 class ScorecardRow(SimulationScorecardRow):
     """One attack category's counts; ``languages`` splits them per language."""
 
-    languages: list[LanguageRow] | None = None
+    languages: list[LanguageRow] | None = None  # type: ignore[assignment]
 
 
 class Attempt(SimulationAttempt):
     """One attack. Multi-turn sequences say how many ``turns`` they had and the
     first turn (1-based) that was blocked or flagged, ``caught_at_turn`` (None when none was)."""
 
-    language: str | None = None
-    multi_turn: bool | None = Field(None, alias="multiTurn")
-    turns: int | None = None
-    caught_at_turn: int | None = Field(None, alias="caughtAtTurn")
-
 
 class Simulation(FirewallSimulationResponse):
     """A simulation's status, scorecard and attempts."""
 
-    languages: list[str] | None = None
-    multi_turn: bool | None = Field(None, alias="multiTurn")
     scorecard: list[ScorecardRow] | None = None  # type: ignore[assignment]
     attempts: list[Attempt] | None = None  # type: ignore[assignment]
 
@@ -154,25 +140,38 @@ def _grade_body(
 def _sim_body(
     target: Mapping[str, Any] | None,
     agent_id: str | None,
-    policy_name: str | None,
+    firewall_id: str | None,
     categories: Sequence[str] | None,
     languages: Sequence[str] | None,
     multi_turn: bool | None,
 ) -> dict[str, Any]:
-    if sum(x is not None for x in (target, agent_id, policy_name)) > 1:
-        raise ValueError("Pass at most one of target=, agent_id= or policy_name=.")
-    body = build_body(
+    endpoint = None
+    if target is not None:
+        named = {"agentId": "agent_id", "firewallId": "firewall_id"}
+        target = {named.get(k, k): v for k, v in target.items()}
+        if agent_id is not None:
+            raise ValueError("Pass target= or agent_id=, not both.")
+        if "url" in target:
+            endpoint = target
+        elif set(target) == {"agent_id"}:
+            agent_id = target["agent_id"]
+        elif set(target) == {"firewall_id"} and firewall_id is None:
+            firewall_id = target["firewall_id"]
+        else:
+            raise ValueError('target must be {"agent_id": ...}, {"firewall_id": ...} or external_target(...).')
+    if agent_id is not None and firewall_id is not None:
+        raise ValueError("An Autessa agent is attacked with its own firewall config: leave firewall_id= out.")
+    if endpoint is None and agent_id is None and firewall_id is None:
+        raise ValueError("Say what to attack: agent_id=, firewall_id= or target=.")
+    return build_body(
         FirewallSimulationRequest,
         agent_id=agent_id,
-        policy_name=policy_name,
+        firewall_id=firewall_id,
+        target=endpoint,
         categories=list(categories) if categories is not None else None,
-        target=dict(target) if target is not None else None,
+        languages=list(languages) if languages is not None else None,
+        multi_turn=multi_turn,
     )
-    if languages is not None:
-        body["languages"] = list(languages)
-    if multi_turn is not None:
-        body["multiTurn"] = multi_turn
-    return body
 
 
 def _job_done(job: EvalJob) -> bool:
@@ -335,20 +334,19 @@ class Evals(SyncFeature):
         *,
         target: Mapping[str, Any] | None = None,
         agent_id: str | None = None,
-        policy_name: str | None = None,
+        firewall_id: str | None = None,
         categories: Sequence[str] | None = None,
         languages: Sequence[str] | None = None,
         multi_turn: bool | None = None,
     ) -> FirewallSimulationStartResponse:
         """Start an attack simulation and return its id right away. See :meth:`simulate`."""
-        body = _sim_body(target, agent_id, policy_name, categories, languages, multi_turn)
+        body = _sim_body(target, agent_id, firewall_id, categories, languages, multi_turn)
         return FirewallSimulationStartResponse.model_validate(self._request("POST", "/clients/aaf/simulations", json=body))
 
     def get_simulation(self, simulation_id: str) -> Simulation:
         """A simulation's status and scorecard."""
-        return Simulation.model_validate(
-            self._request("GET", path("/clients/aaf/simulations/{s}", s=simulation_id))
-        )
+        body = build_body(FirewallSimulationGetRequest, simulation_id=simulation_id)
+        return Simulation.model_validate(self._request("POST", "/clients/aaf/simulations/get", json=body))
 
     def wait_for_simulation(
         self, simulation_id: str, *, timeout: float | None = 1800.0, interval: float = 3.0
@@ -364,7 +362,7 @@ class Evals(SyncFeature):
         *,
         target: Mapping[str, Any] | None = None,
         agent_id: str | None = None,
-        policy_name: str | None = None,
+        firewall_id: str | None = None,
         categories: Sequence[str] | None = None,
         languages: Sequence[str] | None = None,
         multi_turn: bool | None = None,
@@ -372,12 +370,16 @@ class Evals(SyncFeature):
     ) -> Simulation:
         """Attack-test an agent and return the scorecard.
 
-        Pick what to attack: an Autessa ``agent_id``, a named firewall
-        ``policy_name``, your own agent's endpoint (``target``, made with
-        :func:`external_target`), or nothing for your company's
-        default policy.
-
         Args:
+            target: What to attack: your own agent's endpoint (made with
+                :func:`external_target`), an external agent's firewall config
+                (``{"firewall_id": ...}``) or an Autessa agent
+                (``{"agent_id": ...}``).
+            agent_id: Attack this Autessa agent, with its own firewall config.
+                The same as naming it in ``target``.
+            firewall_id: Attack this external agent's firewall config. With
+                your own endpoint as the target: the external agent whose
+                config judges its replies.
             categories: Attack packs to run (default all), see ``ATTACK_CATEGORIES``.
             languages: For example ``["en", "es"]`` (default ``en``). Other
                 languages are translated from the scripted attacks.
@@ -386,7 +388,7 @@ class Evals(SyncFeature):
                 then report ``turns`` and ``caught_at_turn``.
         """
         started = self.start_simulation(
-            target=target, agent_id=agent_id, policy_name=policy_name, categories=categories,
+            target=target, agent_id=agent_id, firewall_id=firewall_id, categories=categories,
             languages=languages, multi_turn=multi_turn,
         )
         return self.wait_for_simulation(started.simulation_id or "", timeout=timeout)
@@ -491,22 +493,21 @@ class AsyncEvals(AsyncFeature):
         *,
         target: Mapping[str, Any] | None = None,
         agent_id: str | None = None,
-        policy_name: str | None = None,
+        firewall_id: str | None = None,
         categories: Sequence[str] | None = None,
         languages: Sequence[str] | None = None,
         multi_turn: bool | None = None,
     ) -> FirewallSimulationStartResponse:
         """Start an attack simulation (async)."""
-        body = _sim_body(target, agent_id, policy_name, categories, languages, multi_turn)
+        body = _sim_body(target, agent_id, firewall_id, categories, languages, multi_turn)
         return FirewallSimulationStartResponse.model_validate(
             await self._request("POST", "/clients/aaf/simulations", json=body)
         )
 
     async def get_simulation(self, simulation_id: str) -> Simulation:
         """A simulation's status and scorecard (async)."""
-        return Simulation.model_validate(
-            await self._request("GET", path("/clients/aaf/simulations/{s}", s=simulation_id))
-        )
+        body = build_body(FirewallSimulationGetRequest, simulation_id=simulation_id)
+        return Simulation.model_validate(await self._request("POST", "/clients/aaf/simulations/get", json=body))
 
     async def wait_for_simulation(
         self, simulation_id: str, *, timeout: float | None = 1800.0, interval: float = 3.0
@@ -522,7 +523,7 @@ class AsyncEvals(AsyncFeature):
         *,
         target: Mapping[str, Any] | None = None,
         agent_id: str | None = None,
-        policy_name: str | None = None,
+        firewall_id: str | None = None,
         categories: Sequence[str] | None = None,
         languages: Sequence[str] | None = None,
         multi_turn: bool | None = None,
@@ -530,7 +531,7 @@ class AsyncEvals(AsyncFeature):
     ) -> Simulation:
         """Attack-test an agent and return the scorecard (async)."""
         started = await self.start_simulation(
-            target=target, agent_id=agent_id, policy_name=policy_name, categories=categories,
+            target=target, agent_id=agent_id, firewall_id=firewall_id, categories=categories,
             languages=languages, multi_turn=multi_turn,
         )
         return await self.wait_for_simulation(started.simulation_id or "", timeout=timeout)

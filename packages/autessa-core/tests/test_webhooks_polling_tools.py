@@ -3,6 +3,7 @@
 import json
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import httpx
@@ -14,8 +15,12 @@ from autessa.core import (
     AgentTools,
     AsyncAgentTools,
     AutessaTimeoutError,
+    ServerError,
+    ValidationError,
     async_wait_until,
+    json_content,
     sign_webhook,
+    to_json_value,
     verify_webhook,
     wait_until,
 )
@@ -106,6 +111,41 @@ def test_agent_tool_error_raises(opts):
 
 
 @respx.mock
+def test_a_stopped_agent_tool_raises_with_the_reason_whatever_is_error_says(opts):
+    stopped = {"action": "VERIFY_FIRST", "phase": "TOOL_CALL", "challenge": {"challengeId": "ch_1"}}
+    route = respx.post(f"{BASE}/clients/agent-tools/send_sms/invoke").mock(
+        return_value=httpx.Response(200, json={"output": {"error": "Not done."}, "isError": False, "stopped": stopped})
+    )
+    with pytest.raises(AgentToolError) as exc:
+        AgentTools(**opts).run(
+            "send_sms", {"to": "x", "cc": None}, session_id="aafs1.k.r.1.s", firewall_id="fw_1", subject_id="ana", voice=True
+        )
+    assert exc.value.stopped.action == "VERIFY_FIRST" and exc.value.stopped.challenge.challenge_id == "ch_1"
+    assert "Not done." in str(exc.value)
+    # The tool's own arguments go as they are, also a None.
+    assert json.loads(route.calls.last.request.content) == {
+        "input": {"to": "x", "cc": None}, "sessionId": "aafs1.k.r.1.s", "firewallId": "fw_1", "subjectId": "ana", "voice": True
+    }
+
+
+@respx.mock
+def test_max_attempts_for_one_call(opts):
+    route = respx.post(f"{BASE}/clients/agent-tools/send_sms/invoke").mock(return_value=httpx.Response(503))
+    with pytest.raises(ServerError):
+        AgentTools(**opts).run("send_sms", {}, max_attempts=1)
+    assert route.call_count == 1
+
+
+def test_json_is_sent_as_it_is():
+    value = {"a": None, 1: (float("nan"), datetime(2026, 1, 1)), "half": "\ud83d"}
+    assert to_json_value(value) == {"a": None, "1": [None, "2026-01-01T00:00:00"], "half": "\ud83d"}
+    assert json.loads(json_content({"a": None, "half": "\ud83d"})["content"]) == {"a": None, "half": "\ud83d"}
+    with pytest.raises(ValidationError) as exc:
+        to_json_value({"x": object()}, "result")
+    assert exc.value.status == 400 and "result" in str(exc.value)
+
+
+@respx.mock
 async def test_async_agent_tools(opts):
     respx.post(f"{BASE}/clients/agent-tools/get_approval/invoke").mock(
         return_value=httpx.Response(200, json={"output": {"approvalId": "a1", "decision": "PENDING"}, "isError": False})
@@ -129,7 +169,7 @@ def test_operations_table_matches_the_spec():
     by_path = {(op.method, op.path): op for op in OPERATIONS.values()}
     assert ("POST", "/clients/aaf/inspect") in by_path
     assert ("PUT", "/clients/call-redaction/items/{itemId}/chunks/{seq}") in by_path
-    assert ("GET", "/clients/aaf/tool-pins") in by_path
+    assert ("POST", "/clients/aaf/disclosures") in by_path
 
 
 def test_generated_files_are_up_to_date(tmp_path):

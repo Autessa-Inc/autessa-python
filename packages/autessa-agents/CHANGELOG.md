@@ -2,6 +2,11 @@
 
 All notable changes to this package are listed here. This project uses semantic versioning.
 
+## 0.5.0 (unreleased)
+
+- Added: `subject_id` on `start`, `create` and `conversation`: your own ID for the person who uses the agent.
+- Added: `AgentReply.firewall`: the agent's firewall blocked the message, or tool calls wait for a company admin.
+
 ## 0.4.2
 
 - No code changes. Released together with the other packages in this repo.

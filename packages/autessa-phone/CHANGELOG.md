@@ -2,6 +2,11 @@
 
 All notable changes to this package are listed here. This project uses semantic versioning.
 
+## 0.5.0 (unreleased)
+
+- `connect_external_agent` and `external_agent_routing` take `firewall_id` instead of `firewall`: the external agent whose
+  firewall config checks the calls to this number.
+
 ## 0.4.2
 
 - No code changes. Released together with the other packages in this repo.

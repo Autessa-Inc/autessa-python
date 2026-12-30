@@ -4,9 +4,12 @@
 
 from __future__ import annotations
 
+import json
+import math
 from typing import TYPE_CHECKING, Any
 
 import pydantic
+import pydantic_core
 
 from ._client import AsyncAutessaClient, AutessaClient
 from .errors import ValidationError
@@ -14,7 +17,7 @@ from .errors import ValidationError
 if TYPE_CHECKING:
     from typing_extensions import Self
 
-__all__ = ["SyncFeature", "AsyncFeature", "build_body"]
+__all__ = ["SyncFeature", "AsyncFeature", "build_body", "json_content", "to_json_value"]
 
 
 def build_body(model: type[pydantic.BaseModel], **fields: Any) -> dict[str, Any]:
@@ -35,6 +38,39 @@ def build_body(model: type[pydantic.BaseModel], **fields: Any) -> dict[str, Any]
             details={"errors": exc.errors(include_url=False, include_context=False)},
         ) from None
     return obj.model_dump(by_alias=True, exclude_none=True, exclude_unset=True, mode="json")
+
+
+def _finite(value: Any) -> Any:
+    """``value`` with None for each NaN and infinity, which JSON doesn't have."""
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, list):
+        return [_finite(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _finite(v) for k, v in value.items()}
+    return value
+
+
+def to_json_value(value: Any, name: str = "value") -> Any:
+    """``value`` as plain JSON: dicts, lists, text, numbers, True, False and None. Every None stays.
+
+    Models, dataclasses, dates and the like become what they are in JSON. Raises :class:`ValidationError` (400) for
+    something that has no JSON form.
+    """
+    try:
+        return _finite(pydantic_core.to_jsonable_python(value, by_alias=True))
+    except (ValueError, TypeError, RecursionError) as exc:
+        raise ValidationError(
+            f"The {name} can't be sent as JSON ({type(exc).__name__}).", status=400, code="INVALID_REQUEST"
+        ) from exc
+
+
+def json_content(body: Any) -> dict[str, Any]:
+    """The request arguments that send ``body`` as it is, for tool arguments and results::
+
+        client.request("POST", "/path", **json_content({"args": {"cc": None}}))
+    """
+    return {"content": json.dumps(body).encode("ascii"), "headers": {"Content-Type": "application/json"}}
 
 
 class SyncFeature:

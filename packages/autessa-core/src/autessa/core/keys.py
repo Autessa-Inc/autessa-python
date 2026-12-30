@@ -97,6 +97,16 @@ KEY_REQUIREMENTS: tuple[KeyRequirement, ...] = (
            extra='. A deploy key with "Run agents locally" also works'),
     _admin("/clients/phone/", "Phone", "manage phone numbers", "Phone numbers"),
     KeyRequirement(
+        prefix="/clients/webinars/",
+        feature="Webinars",
+        action="manage webinars",
+        key="developer",
+        need=f"Use a developer key from {DEVELOPER_KEY_URL}, or a key from Settings > API keys with Webinars turned "
+        "on. It acts as you, so you need the Webinars permission in the company: a company admin gives it on the "
+        "Team page. Free keys made before Webinars was added don't have it, so create a new one",
+        set_in=_SET_API_KEY,
+    ),
+    KeyRequirement(
         prefix="/clients/cards/",
         feature="Agent Cards",
         action="pay with Agent Cards",
@@ -142,20 +152,35 @@ def denied_item(server_message: str | None) -> str | None:
     return "Drive" if item == "drive" else item
 
 
+#: The rows for items people share: the developer key reaches the ones its owner can open.
+_SHARED = frozenset({"/clients/autessadb/", "/clients/autessadb-drive/", "/clients/agents/"})
+#: The message names the permission that is missing, or says that the key is turned off.
+_SAYS_WHY = re.compile(r"\b[A-Z]+(?:_[A-Z]+)+\b|\bdisabled\b")
+#: The answer to a key that doesn't exist, or that isn't the whole key.
+_WRONG_KEY = re.compile(r"\binvalid (?:api key|or expired credential)\b", re.IGNORECASE)
+
+
 def key_hint_for(
-    path: str | None, reason: Literal["reach", "missing"] = "reach", server_message: str | None = None
+    path: str | None, reason: Literal["reach", "missing"] = "reach", server_message: str | None = None,
+    status: int | None = None,
 ) -> str | None:
     """The plain-language hint for a key problem on ``path``: which feature, which key works, and where to set it.
 
     ``reason`` is ``"missing"`` when no key was given, else ``"reach"`` (the key was refused for this
-    call: it is wrong, expired, or can't use this feature). None when no row covers the path. With a 403's
+    call: it is wrong, expired, or can't use this feature). None when no row covers the path, and when the
+    ``server_message`` already says what is wrong: then another key is not the answer. With a 403's
     ``server_message`` that names one tool, table, Drive or agent, the hint says the key is the right kind
-    but isn't allowed to use that item.
+    but isn't allowed to use that item. With ``status`` 401 the key itself was refused, so no item counts.
     """
     r = key_requirement_for(path)
     if r is None:
         return None
-    item = denied_item(server_message) if reason == "reach" else None
+    if reason == "reach" and _SAYS_WHY.search(server_message or ""):
+        return None
+    if reason == "reach" and _WRONG_KEY.search(server_message or "") and r.prefix not in _SHARED:
+        whole = "" if r.key == "deploy" else ", <keyId>:<secret>"
+        return f"The key is wrong, or it was deleted. Use the whole key{whole}. {r.set_in}"
+    item = denied_item(server_message) if reason == "reach" and status != 401 else None
     if item:
         return (f"This key can reach {r.feature}, but isn't allowed to use this {item}. Ask whoever owns it to "
                 "share it with you, or ask a company admin to give the key access in Settings > API keys.")
@@ -175,6 +200,7 @@ FEATURE_KEY_PATHS: dict[str, str] = {
     "rag": "/clients/autessadb/",
     "agents": "/clients/agents/",
     "phone": "/clients/phone/",
+    "webinars": "/clients/webinars/",
     "cards": "/clients/cards/",
     "deploy": "/clients/deploy/",
     "harness-chat": "/clients/deploy/",

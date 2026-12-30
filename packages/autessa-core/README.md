@@ -140,6 +140,10 @@ servers are kept in `model_extra`.
 
 `AgentTools().list()` and `AgentTools().run(name, input)` run Autessa's built-in tools and your own.
 
+`run` and `invoke` also take `session_id`, `firewall_id`, `subject_id` and `voice`, to run a tool for an external agent
+under its firewall config. The session id must already be signed, so `firewall.run_autessa_tool` in `autessa-firewall` is
+easier: it signs, and asks the person to verify. A call that was stopped raises `AgentToolError` with `stopped` set.
+
 ## License
 
 Apache License 2.0.

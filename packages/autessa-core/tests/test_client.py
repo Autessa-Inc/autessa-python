@@ -1,6 +1,8 @@
 # Copyright 2026 Autessa, Inc.
 # SPDX-License-Identifier: Apache-2.0
 import json
+import threading
+import time
 import uuid
 
 import httpx
@@ -17,6 +19,7 @@ from autessa.core import (
     __version__,
     path,
 )
+from autessa.core.models import VerificationSettings
 
 BASE = "https://api.test"
 
@@ -115,6 +118,38 @@ def test_gives_up_after_max_attempts(opts):
 
 
 @respx.mock
+@pytest.mark.parametrize("kind", ["sync", "async"])
+async def test_total_timeout_covers_every_try_and_the_waits_between_them(kind):
+    tries = []
+
+    def silent(request):
+        wait = request.extensions["timeout"]["read"]
+        tries.append(wait)
+        threading.Event().wait(wait)  # a real wait: time.sleep is a stand-in here
+        raise httpx.ReadTimeout("timed out")
+
+    options = dict(api_key="k:s", base_url=BASE, timeout=0.05, max_attempts=100, backoff_base=0.01)
+    transport = httpx.MockTransport(silent)
+    began = time.monotonic()
+    with pytest.raises(AutessaConnectionError):
+        if kind == "sync":
+            AutessaClient(**options, http_client=httpx.Client(transport=transport)).request("GET", "/x", total_timeout=0.3)
+        else:
+            client = AsyncAutessaClient(**options, http_client=httpx.AsyncClient(transport=transport))
+            await client.request("GET", "/x", total_timeout=0.3)
+    assert time.monotonic() - began < 1
+    assert len(tries) > 1 and max(tries) <= 0.05
+
+
+@respx.mock
+def test_gives_up_with_the_last_answer_when_there_is_no_time_left_to_wait(opts, sleeps):
+    respx.get(f"{BASE}/x").mock(return_value=httpx.Response(503, json={"errors": ["busy"]}, headers={"Retry-After": "20"}))
+    with pytest.raises(ServerError, match="busy"):
+        AutessaClient(**opts).request("GET", "/x", total_timeout=5)
+    assert sleeps == []
+
+
+@respx.mock
 def test_post_with_idempotency_key_is_retried_and_keeps_the_same_key(opts):
     route = respx.post(f"{BASE}/x").mock(side_effect=[httpx.Response(502), httpx.Response(200, json={})])
     AutessaClient(**opts).request("POST", "/x", json={})
@@ -199,3 +234,16 @@ async def test_async_client_sends_key_and_resource_id(opts):
     req = r.calls.last.request
     assert req.headers["Authorization"] == "kid_test:secret_test"
     assert req.url.params["resourceId"] == "t9"
+
+
+@respx.mock
+def test_a_firewall_config_nobody_saved_and_words_from_a_newer_server_are_read():
+    config = {
+        "autessaAgentId": "a1", "settings": {}, "effective": {"status": "OFF"}, "version": 0,
+        "companyVerificationMethods": ["AUTHENTICATOR_CODE", "BY_LETTER"], "warnings": [{"code": "NEW_ONE"}], "later": 1,
+    }
+    respx.post(f"{BASE}/clients/aaf/configs/get").mock(return_value=httpx.Response(200, json={"config": config}))
+    client = AutessaClient("k:s", base_url=BASE)
+    assert client.request("POST", "/clients/aaf/configs/get", json={"autessaAgentId": "a1"}) == {"config": config}
+    settings = VerificationSettings.model_validate({"methods": ["BY_LETTER"], "later": 1})
+    assert settings.methods == ["BY_LETTER"]

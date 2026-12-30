@@ -35,7 +35,7 @@ voice; your agent can be the brain.
    for number in phone.list_numbers():
        print(number.number_id, number.phone_number)
 
-   number = phone.connect_external_agent("num_01", "wss://agent.example.com/call", mode="TEXT", firewall=True)
+   number = phone.connect_external_agent("num_01", "wss://agent.example.com/call", mode="TEXT", firewall_id="fw_...")
    print("Call", number.phone_number, "to reach your agent")
    ```
 
@@ -92,10 +92,14 @@ message's `auth` field; check it with `protocol.check_auth(start, secret)`.
 ## Reference
 
 - `setup_assistant(agent_id= | external_agent=, area_code=, country="US", voice=, greeting=)`: buy and route a number.
-- `connect_external_agent(number_id, url, mode="AUDIO", firewall=, redact_after_call=, auth_secret_name=)`.
+- `connect_external_agent(number_id, url, mode="AUDIO", firewall_id=, redact_after_call=, auth_secret_name=)`.
 - `list_numbers()`, `search_numbers(...)`, `purchase_number(phone_number, routing=)`, `set_routing(number_id, routing)`.
 - `agent_routing(agent_id)` and `external_agent_routing(url, mode)` build routing.
-- `firewall=True` checks the caller's voice for cloning; `redact_after_call=True` redacts the recording after the call.
+- `firewall_id=` names the external agent that answers the number: its firewall config then checks the caller's voice and
+  caller ID, and in `TEXT` mode whether they press the agent. Pass the `callId` of the `start` message, and `voice=True`,
+  with every step you check with [`autessa-firewall`](https://github.com/Autessa-Inc/autessa-python/tree/main/packages/autessa-firewall)
+  (`call_id=msg["callId"]`).
+- `redact_after_call=True` redacts the recording after the call.
 - `AsyncPhone`: the same, as coroutines.
 
 ## License

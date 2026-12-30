@@ -28,8 +28,10 @@ READMES = [
     "packages/autessa-messaging/README.md",
     "packages/autessa-approvals/README.md",
     "packages/autessa-bank/README.md",
+    "packages/autessa-connectors/README.md",
     "packages/autessa-cards/README.md",
     "packages/autessa-phone/README.md",
+    "packages/autessa-webinars/README.md",
     "packages/autessa-evals/README.md",
     "packages/autessa-agents/README.md",
     "packages/autessa-synth/README.md",
@@ -100,6 +102,19 @@ def _mock_api(respx: respx.MockRouter) -> None:
         "data": [{"connectorId": "cn_01", "institutionName": "First Example Bank", "status": "HEALTHY", "accounts": []}]}))
     respx.post(f"{API}/autessa_poweruser/connectors/bank/balances").mock(return_value=httpx.Response(200, json={
         "data": [{"accountId": "ba_01", "mask": "0000", "currentCents": 125000, "availableCents": 120000, "currency": "USD"}]}))
+    custom = f"{API}/autessa_poweruser/connectors/custom-api"
+    respx.post(f"{custom}/setup-create").mock(return_value=httpx.Response(200, json={
+        "provider": {"providerId": "p_01", "name": "NinjaOne", "method": "CLIENT_CREDENTIALS"}}))
+    respx.post(f"{custom}/connect").mock(return_value=httpx.Response(200, json={
+        "connector": {"connectorId": "cn_01", "connectorName": "NinjaOne"}}))
+    respx.post(f"{custom}/set-access").mock(return_value=httpx.Response(200, json={"applied": True}))
+    respx.post(f"{custom}/request").mock(return_value=httpx.Response(200, json={
+        "status": 200, "headers": {"content-type": "application/json"}, "body": '[{"id": 1, "systemName": "FRONT-DESK"}]'}))
+    respx.post(f"{API}/clients/webinars/save").mock(return_value=httpx.Response(200, json={
+        "id": "w_01", "title": "Launch day", "status": "SCHEDULED", "startsAt": "2027-02-03T17:00:00Z",
+        "timeZone": "America/New_York"}))
+    respx.post(f"{API}/clients/webinars/speakers/add").mock(return_value=httpx.Response(200, json={
+        "joinUrl": "https://webinars.example.com/webinar/join/abc", "emailSent": True}))
     respx.get(f"{API}/clients/phone/numbers").mock(
         return_value=httpx.Response(200, json={"items": [{"numberId": "num_01", "phoneNumber": "+14155550142", "areaCode": "415"}]})
     )

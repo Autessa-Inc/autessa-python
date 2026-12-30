@@ -28,6 +28,7 @@ from .constructs import GRANT_LEVELS
 
 __all__ = [
     "format_diff",
+    "format_outcome",
     "widens",
     "count_widening",
     "cost_bearing",
@@ -241,6 +242,15 @@ def format_diff(preview: Any, *, stage: str | None = None, color: bool = False, 
         out.append("  No changes.")
     for c in shown:
         out.extend("  " + line for line in _line(c, color))
+    kept = [
+        c for c in changes
+        if str(c.get("action", "")).upper() == "NOOP" and "kept because prune is off" in str(c.get("note") or "").lower()
+    ]
+    if kept:
+        out.append("")
+        out.append(_paint(
+            "Taken out of the project, but still in Autessa. deploy deletes them only with --prune:", "1", color))
+        out.extend(f"  - {c.get('kind', '')} {c.get('logicalId', '')}" for c in kept)
     if drifted:
         out.append("")
         out.append(_paint("Permissions changed in the tenant outside this project (drift):", "1", color))
@@ -300,3 +310,19 @@ def format_diff(preview: Any, *, stage: str | None = None, color: bool = False, 
         out.append(_paint("Review before you deploy. These give more access than before:", _COLORS["WIDENS"], color))
         out.extend(f"  - {c.get('kind')} {c.get('logicalId')}" for c in widening)
     return "\n".join(out)
+
+
+def format_outcome(deployment: Any, preview: Any = None) -> list[str]:
+    """What a finished deployment has to say, one line each: what Autessa made (an external agent's ``firewallId``), and
+    warnings that the preview couldn't give yet."""
+    said = change_dicts(preview)[2]
+    out: list[str] = []
+    for change in change_dicts(deployment)[0]:
+        lid = str(change.get("logicalId") or "")
+        out.extend(f"{lid}: {name} {value}" for name, value in (change.get("outputs") or {}).items())
+        out.extend(
+            f"warning: {lid}: {w}"
+            for w in change.get("warnings") or []
+            if not any(f'"{lid}"' in s and s.endswith(w) for s in said)
+        )
+    return out

@@ -4,7 +4,7 @@
 test them locally, then deploy them to one or many tenants with ``autessa-cdk``.
 """
 
-__version__ = "0.4.2"
+__version__ = "0.5.0"
 
 from .constructs import (  # noqa: E402
     APP_CAPABILITIES,
@@ -21,8 +21,9 @@ from .constructs import (  # noqa: E402
     Construct,
     ConstructError,
     ExternalConnector,
-    FIREWALL_POLICY_SETTINGS,
+    ExternalAgent,
     FirewallPolicy,
+    CompanyFirewallSettings,
     Grant,
     Manager,
     McpServer,
@@ -89,6 +90,7 @@ from .diff import (  # noqa: E402
     count_widening,
     destructive,
     format_diff,
+    format_outcome,
     widens,
 )
 from .stages import Stage, StageError, load_stages  # noqa: E402
@@ -145,7 +147,8 @@ __all__ = [
     "list_methods_tool",
     "revoke_method_tool",
     "save_method_link_tool",
-    "FIREWALL_POLICY_SETTINGS",
+    "ExternalAgent",
+    "CompanyFirewallSettings",
     "FirewallPolicy",
     "SecretRef",
     "Role",
@@ -181,6 +184,7 @@ __all__ = [
     "AdoptNotAllowedError",
     "DestructiveNotAllowedError",
     "format_diff",
+    "format_outcome",
     "widens",
     "count_widening",
     "cost_bearing",

@@ -24,7 +24,7 @@ def test_setup_assistant_with_external_agent(opts):
     )
     buy = respx.post(f"{BASE}/clients/phone/numbers/purchase").mock(return_value=httpx.Response(200, json=NUMBER))
     number = Phone(**opts).setup_assistant(
-        external_agent={"url": "wss://agent.example.com/call", "mode": "TEXT", "firewall": True}, area_code="415", greeting="Hi!"
+        external_agent={"url": "wss://agent.example.com/call", "mode": "TEXT", "firewall_id": "fw_support"}, area_code="415", greeting="Hi!"
     )
     assert number.phone_number == "+14155550142"
     assert _body(search) == {"country": "US", "areaCode": "415", "capabilities": ["VOICE"], "limit": 5}
@@ -32,7 +32,7 @@ def test_setup_assistant_with_external_agent(opts):
         "phoneNumber": "+14155550142",
         "routing": {
             "routingType": "EXTERNAL_AGENT",
-            "externalAgent": {"url": "wss://agent.example.com/call", "mode": "TEXT", "greeting": "Hi!", "firewall": True},
+            "externalAgent": {"url": "wss://agent.example.com/call", "mode": "TEXT", "greeting": "Hi!", "firewallId": "fw_support"},
         },
     }
 

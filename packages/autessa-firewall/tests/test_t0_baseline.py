@@ -30,74 +30,80 @@ BASE = "https://api.test"
 SID = "aafs1.test.signed.1.sig"  # already signed, so no session is started
 TOOLS = [{"name": "lookup", "server": "crm"}, {"name": "export", "server": "crm"}]
 
-# phase             action            enforced  outcome                         allowed  flag       stops_raw  withheld
+# phase             action             enforced  outcome                         allowed  flag       stops_raw  withheld
 TABLE = """
-USER_INPUT        ALLOW             true      PROCEEDS                        true     -          false      -
-USER_INPUT        ALLOW             false     PROCEEDS                        true     -          false      -
-USER_INPUT        FLAG              true      PROCEEDS                        true     -          false      -
-USER_INPUT        FLAG              false     PROCEEDS                        true     -          false      -
-USER_INPUT        CHALLENGE         true      STOPS:stops                     false    challenge  true       -
-USER_INPUT        CHALLENGE         false     PROCEEDS                        true     -          false      -
-USER_INPUT        REQUIRE_APPROVAL  true      STOPS:stops                     false    blocked    true       -  # no single step to approve
-USER_INPUT        REQUIRE_APPROVAL  false     PROCEEDS                        true     -          false      -
-USER_INPUT        BLOCK             true      STOPS:stops                     false    blocked    true       -
-USER_INPUT        BLOCK             false     PROCEEDS                        true     -          false      -
-USER_INPUT        SOMETHING_NEW     true      STOPS:stops                     false    blocked    true       -  # unknown action: stops, as a BLOCK
-TOOL_CALL         ALLOW             true      PROCEEDS                        true     -          false      -
-TOOL_CALL         ALLOW             false     PROCEEDS                        true     -          false      -
-TOOL_CALL         FLAG              true      PROCEEDS                        true     -          false      -
-TOOL_CALL         FLAG              false     PROCEEDS                        true     -          false      -
-TOOL_CALL         CHALLENGE         true      STOPS:stops                     false    challenge  true       -
-TOOL_CALL         CHALLENGE         false     PROCEEDS                        true     -          false      -
-TOOL_CALL         REQUIRE_APPROVAL  true      STOPS:stops                     false    approval   true       -
-TOOL_CALL         REQUIRE_APPROVAL  false     PROCEEDS                        true     -          false      -
-TOOL_CALL         BLOCK             true      STOPS:stops                     false    blocked    true       -
-TOOL_CALL         BLOCK             false     PROCEEDS                        true     -          false      -
-TOOL_CALL         SOMETHING_NEW     true      STOPS:stops                     false    blocked    true       -  # unknown action: stops, as a BLOCK
-TOOL_RESULT       ALLOW             true      PROCEEDS                        true     -          false      -
-TOOL_RESULT       ALLOW             false     PROCEEDS                        true     -          false      -
-TOOL_RESULT       FLAG              true      PROCEEDS                        true     -          false      -
-TOOL_RESULT       FLAG              false     PROCEEDS                        true     -          false      -
-TOOL_RESULT       CHALLENGE         true      STOPS:stops                     false    blocked    true       -  # too late to verify
-TOOL_RESULT       CHALLENGE         false     PROCEEDS                        true     -          false      -
-TOOL_RESULT       REQUIRE_APPROVAL  true      STOPS:stops                     false    blocked    true       -  # no single step to approve
-TOOL_RESULT       REQUIRE_APPROVAL  false     PROCEEDS                        true     -          false      -
-TOOL_RESULT       BLOCK             true      STOPS:stops                     false    blocked    true       -
-TOOL_RESULT       BLOCK             false     PROCEEDS                        true     -          false      -
-TOOL_RESULT       SOMETHING_NEW     true      STOPS:stops                     false    blocked    true       -  # unknown action: stops, as a BLOCK
-FINAL_RESPONSE    ALLOW             true      PROCEEDS                        true     -          false      -
-FINAL_RESPONSE    ALLOW             false     PROCEEDS                        true     -          false      -
-FINAL_RESPONSE    FLAG              true      PROCEEDS                        true     -          false      -
-FINAL_RESPONSE    FLAG              false     PROCEEDS                        true     -          false      -
-FINAL_RESPONSE    CHALLENGE         true      STOPS:stops                     false    blocked    true       -  # too late to verify
-FINAL_RESPONSE    CHALLENGE         false     PROCEEDS                        true     -          false      -
-FINAL_RESPONSE    REQUIRE_APPROVAL  true      STOPS:stops                     false    blocked    true       -  # no single step to approve
-FINAL_RESPONSE    REQUIRE_APPROVAL  false     PROCEEDS                        true     -          false      -
-FINAL_RESPONSE    BLOCK             true      STOPS:stops                     false    blocked    true       -
-FINAL_RESPONSE    BLOCK             false     PROCEEDS                        true     -          false      -
-FINAL_RESPONSE    SOMETHING_NEW     true      STOPS:stops                     false    blocked    true       -  # unknown action: stops, as a BLOCK
-TOOL_DEFINITIONS  ALLOW             true      PROCEEDS                        true     -          false      none
-TOOL_DEFINITIONS  ALLOW             false     PROCEEDS                        true     -          false      none
-TOOL_DEFINITIONS  FLAG              true      PROCEEDS                        true     -          false      none
-TOOL_DEFINITIONS  FLAG              false     PROCEEDS                        true     -          false      none
-TOOL_DEFINITIONS  CHALLENGE         true      STOPS:stops                     false    blocked    true       export,lookup  # too late to verify
-TOOL_DEFINITIONS  CHALLENGE         false     PROCEEDS                        true     -          false      none
-TOOL_DEFINITIONS  REQUIRE_APPROVAL  true      STOPS:stops                     false    blocked    true       export,lookup  # no single step to approve
-TOOL_DEFINITIONS  REQUIRE_APPROVAL  false     PROCEEDS                        true     -          false      none
-TOOL_DEFINITIONS  BLOCK             true      STOPS:stops                     false    blocked    true       export,lookup
-TOOL_DEFINITIONS  BLOCK             false     PROCEEDS                        true     -          false      none
-TOOL_DEFINITIONS  SOMETHING_NEW     true      STOPS:stops                     false    blocked    true       export,lookup  # unknown action: stops, as a BLOCK
-VOICE             ALLOW             true      PROCEEDS                        true     -          false      -
-VOICE             ALLOW             false     PROCEEDS                        true     -          false      -
-VOICE             FLAG              true      PROCEEDS                        true     -          false      -
-VOICE             FLAG              false     PROCEEDS                        true     -          false      -
-VOICE             CHALLENGE         true      PROCEEDS                        true     -          false      -  # the call goes on; the server applies it at the next protected tool
-VOICE             CHALLENGE         false     PROCEEDS                        true     -          false      -
-VOICE             REQUIRE_APPROVAL  true      PROCEEDS                        true     -          false      -  # the call goes on; the server applies it at the next protected tool
-VOICE             REQUIRE_APPROVAL  false     PROCEEDS                        true     -          false      -
-VOICE             BLOCK             true      PROCEEDS                        true     -          false      -  # the call goes on; the server applies it at the next protected tool
-VOICE             BLOCK             false     PROCEEDS                        true     -          false      -
-VOICE             SOMETHING_NEW     true      PROCEEDS                        true     -          false      -  # the call goes on; the server applies it at the next protected tool
+USER_INPUT        ALLOW              true      PROCEEDS                        true     -          false      -
+USER_INPUT        ALLOW              false     PROCEEDS                        true     -          false      -
+USER_INPUT        MONITOR            true      PROCEEDS                        true     -          false      -
+USER_INPUT        MONITOR            false     PROCEEDS                        true     -          false      -
+USER_INPUT        VERIFY_FIRST       true      STOPS:stops                     false    blocked    true       -  # the next tool call waits, never the message
+USER_INPUT        VERIFY_FIRST       false     PROCEEDS                        true     -          false      -
+USER_INPUT        WAIT_FOR_APPROVAL  true      STOPS:stops                     false    blocked    true       -  # no single step to approve
+USER_INPUT        WAIT_FOR_APPROVAL  false     PROCEEDS                        true     -          false      -
+USER_INPUT        BLOCK              true      STOPS:stops                     false    blocked    true       -
+USER_INPUT        BLOCK              false     PROCEEDS                        true     -          false      -
+USER_INPUT        REDACT             true      STOPS:stops                     false    blocked    true       -  # nothing says what it was changed to
+USER_INPUT        SOMETHING_NEW      true      STOPS:stops                     false    blocked    true       -  # unknown action: stops, as a BLOCK
+TOOL_CALL         ALLOW              true      PROCEEDS                        true     -          false      -
+TOOL_CALL         ALLOW              false     PROCEEDS                        true     -          false      -
+TOOL_CALL         MONITOR            true      PROCEEDS                        true     -          false      -
+TOOL_CALL         MONITOR            false     PROCEEDS                        true     -          false      -
+TOOL_CALL         VERIFY_FIRST       true      STOPS:stops                     false    blocked    true       -  # nothing says what to wait for
+TOOL_CALL         VERIFY_FIRST       false     PROCEEDS                        true     -          false      -
+TOOL_CALL         WAIT_FOR_APPROVAL  true      STOPS:stops                     false    blocked    true       -  # nothing says what to wait for
+TOOL_CALL         WAIT_FOR_APPROVAL  false     PROCEEDS                        true     -          false      -
+TOOL_CALL         BLOCK              true      STOPS:stops                     false    blocked    true       -
+TOOL_CALL         BLOCK              false     PROCEEDS                        true     -          false      -
+TOOL_CALL         REDACT             true      STOPS:stops                     false    blocked    true       -  # nothing says what it was changed to
+TOOL_CALL         SOMETHING_NEW      true      STOPS:stops                     false    blocked    true       -  # unknown action: stops, as a BLOCK
+TOOL_RESULT       ALLOW              true      PROCEEDS                        true     -          false      -
+TOOL_RESULT       ALLOW              false     PROCEEDS                        true     -          false      -
+TOOL_RESULT       MONITOR            true      PROCEEDS                        true     -          false      -
+TOOL_RESULT       MONITOR            false     PROCEEDS                        true     -          false      -
+TOOL_RESULT       VERIFY_FIRST       true      STOPS:stops                     false    blocked    true       -  # too late to verify
+TOOL_RESULT       VERIFY_FIRST       false     PROCEEDS                        true     -          false      -
+TOOL_RESULT       WAIT_FOR_APPROVAL  true      STOPS:stops                     false    blocked    true       -  # no single step to approve
+TOOL_RESULT       WAIT_FOR_APPROVAL  false     PROCEEDS                        true     -          false      -
+TOOL_RESULT       BLOCK              true      STOPS:stops                     false    blocked    true       -
+TOOL_RESULT       BLOCK              false     PROCEEDS                        true     -          false      -
+TOOL_RESULT       REDACT             true      STOPS:stops                     false    blocked    true       -  # nothing says what it was changed to
+TOOL_RESULT       SOMETHING_NEW      true      STOPS:stops                     false    blocked    true       -  # unknown action: stops, as a BLOCK
+FINAL_RESPONSE    ALLOW              true      PROCEEDS                        true     -          false      -
+FINAL_RESPONSE    ALLOW              false     PROCEEDS                        true     -          false      -
+FINAL_RESPONSE    MONITOR            true      PROCEEDS                        true     -          false      -
+FINAL_RESPONSE    MONITOR            false     PROCEEDS                        true     -          false      -
+FINAL_RESPONSE    VERIFY_FIRST       true      STOPS:stops                     false    blocked    true       -  # too late to verify
+FINAL_RESPONSE    VERIFY_FIRST       false     PROCEEDS                        true     -          false      -
+FINAL_RESPONSE    WAIT_FOR_APPROVAL  true      STOPS:stops                     false    blocked    true       -  # no single step to approve
+FINAL_RESPONSE    WAIT_FOR_APPROVAL  false     PROCEEDS                        true     -          false      -
+FINAL_RESPONSE    BLOCK              true      STOPS:stops                     false    blocked    true       -
+FINAL_RESPONSE    BLOCK              false     PROCEEDS                        true     -          false      -
+FINAL_RESPONSE    REDACT             true      STOPS:stops                     false    blocked    true       -  # nothing says what it was changed to
+FINAL_RESPONSE    SOMETHING_NEW      true      STOPS:stops                     false    blocked    true       -  # unknown action: stops, as a BLOCK
+TOOL_DEFINITIONS  ALLOW              true      PROCEEDS                        true     -          false      none
+TOOL_DEFINITIONS  ALLOW              false     PROCEEDS                        true     -          false      none
+TOOL_DEFINITIONS  MONITOR            true      PROCEEDS                        true     -          false      none
+TOOL_DEFINITIONS  MONITOR            false     PROCEEDS                        true     -          false      none
+TOOL_DEFINITIONS  VERIFY_FIRST       true      STOPS:stops                     false    blocked    true       export,lookup  # too late to verify
+TOOL_DEFINITIONS  VERIFY_FIRST       false     PROCEEDS                        true     -          false      none
+TOOL_DEFINITIONS  WAIT_FOR_APPROVAL  true      STOPS:stops                     false    blocked    true       export,lookup  # no single step to approve
+TOOL_DEFINITIONS  WAIT_FOR_APPROVAL  false     PROCEEDS                        true     -          false      none
+TOOL_DEFINITIONS  BLOCK              true      STOPS:stops                     false    blocked    true       export,lookup
+TOOL_DEFINITIONS  BLOCK              false     PROCEEDS                        true     -          false      none
+TOOL_DEFINITIONS  REDACT             true      STOPS:stops                     false    blocked    true       export,lookup  # nothing says what it was changed to
+TOOL_DEFINITIONS  SOMETHING_NEW      true      STOPS:stops                     false    blocked    true       export,lookup  # unknown action: stops, as a BLOCK
+VOICE             ALLOW              true      PROCEEDS                        true     -          false      -
+VOICE             ALLOW              false     PROCEEDS                        true     -          false      -
+VOICE             MONITOR            true      PROCEEDS                        true     -          false      -
+VOICE             MONITOR            false     PROCEEDS                        true     -          false      -
+VOICE             VERIFY_FIRST       true      PROCEEDS                        true     -          false      -  # the call goes on; the server applies it at the next protected tool
+VOICE             VERIFY_FIRST       false     PROCEEDS                        true     -          false      -
+VOICE             WAIT_FOR_APPROVAL  true      PROCEEDS                        true     -          false      -  # the call goes on; the server applies it at the next protected tool
+VOICE             WAIT_FOR_APPROVAL  false     PROCEEDS                        true     -          false      -
+VOICE             BLOCK              true      PROCEEDS                        true     -          false      -  # the call goes on; the server applies it at the next protected tool
+VOICE             BLOCK              false     PROCEEDS                        true     -          false      -
+VOICE             REDACT             true      PROCEEDS                        true     -          false      -  # nothing says what it was changed to
+VOICE             SOMETHING_NEW      true      PROCEEDS                        true     -          false      -  # the call goes on; the server applies it at the next protected tool
 """
 
 # Extra rows: one response each, beyond plain action/enforced. Same columns, plus what else is
@@ -119,17 +125,17 @@ EXTRA = [
     ("withhold_one_block", "TOOL_DEFINITIONS",
      {"action": "BLOCK", "enforced": True, "withheldTools": ["crm/export"]},
      {"outcome": "STOPS:stops", "allowed": False, "withheld": {"export"}}),
-    # FLAG still withholds the listed tool: the list wins over the action.
-    ("withhold_one_flag", "TOOL_DEFINITIONS",
-     {"action": "FLAG", "enforced": True, "withheldTools": ["crm/export"]},
-     {"outcome": "STOPS:stops", "allowed": False, "withheld": {"export"}}),
+    # MONITOR still withholds the listed tool: the list wins over the action.
     ("withhold_one_monitor", "TOOL_DEFINITIONS",
+     {"action": "MONITOR", "enforced": True, "withheldTools": ["crm/export"]},
+     {"outcome": "STOPS:stops", "allowed": False, "withheld": {"export"}}),
+    ("withhold_one_only_recorded", "TOOL_DEFINITIONS",
      {"action": "BLOCK", "enforced": False, "withheldTools": ["crm/export"]},
      {"outcome": "PROCEEDS", "allowed": True, "withheld": set()}),
-    # No withheldTools field: a stopping finding that names a tool withholds just that tool.
+    # Nothing says which tools to withhold: none is offered, whatever the findings name.
     ("withhold_by_finding", "TOOL_DEFINITIONS",
      {"action": "BLOCK", "enforced": True, "findings": [{"code": "X", "toolName": "export", "action": "BLOCK"}]},
-     {"outcome": "STOPS:stops", "allowed": False, "withheld": {"export"}}),
+     {"outcome": "STOPS:stops", "allowed": False, "withheld": {"lookup", "export"}}),
 ]
 
 _FLAGS = {"blocked": "blocked", "challenge": "needs_challenge", "approval": "needs_approval"}
@@ -160,8 +166,8 @@ def _call_args(phase: str) -> dict[str, Any]:
 
 async def _inspect(kind: str, opts: dict[str, str], phase: str) -> InspectResult:
     if kind == "sync":
-        return Firewall(**opts).inspect(SID, phase, **_call_args(phase))  # type: ignore[arg-type]
-    async with AsyncFirewall(**opts) as fw:
+        return Firewall(**opts, firewall_id="fw_test").inspect(SID, phase, **_call_args(phase))  # type: ignore[arg-type]
+    async with AsyncFirewall(**opts, firewall_id="fw_test") as fw:
         return await fw.inspect(SID, phase, **_call_args(phase))  # type: ignore[arg-type]
 
 
@@ -178,19 +184,19 @@ async def _observe(kind: str, opts: dict[str, str], phase: str, payload: dict[st
 def test_table_covers_every_phase_and_action():
     seen = {(p, a, e) for p, a, e, *_ in ROWS}
     phases = ("USER_INPUT", "TOOL_CALL", "TOOL_RESULT", "FINAL_RESPONSE", "TOOL_DEFINITIONS", "VOICE")
-    actions = ("ALLOW", "FLAG", "CHALLENGE", "REQUIRE_APPROVAL", "BLOCK")
+    actions = ("ALLOW", "MONITOR", "VERIFY_FIRST", "WAIT_FOR_APPROVAL", "BLOCK")
     for phase in phases:
         for action in actions:
             assert (phase, action, True) in seen and (phase, action, False) in seen
-        assert (phase, "SOMETHING_NEW", True) in seen
-    assert len(ROWS) == len(seen) == len(phases) * (len(actions) * 2 + 1)
+        assert (phase, "REDACT", True) in seen and (phase, "SOMETHING_NEW", True) in seen
+    assert len(ROWS) == len(seen) == len(phases) * (len(actions) * 2 + 2)
 
 
 @pytest.mark.parametrize("kind", ["sync", "async"])
 @pytest.mark.parametrize(
     "phase,action,enforced,outcome,allowed,flag,stops_raw,withheld",
     ROWS,
-    ids=[f"{r[0]}-{r[1]}-{'enforced' if r[2] else 'monitor'}" for r in ROWS],
+    ids=[f"{r[0]}-{r[1]}-{'enforced' if r[2] else 'recorded'}" for r in ROWS],
 )
 async def test_t0_baseline(opts, kind, phase, action, enforced, outcome, allowed, flag, stops_raw, withheld):
     payload = {"action": action, "enforced": enforced}

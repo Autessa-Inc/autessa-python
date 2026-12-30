@@ -99,7 +99,7 @@ def test_job_webhook_verifies():
 @respx.mock
 def test_simulate_external_target_with_languages(opts):
     start = respx.post(f"{BASE}/clients/aaf/simulations").mock(return_value=httpx.Response(200, json={"simulationId": "sim_1"}))
-    respx.get(f"{BASE}/clients/aaf/simulations/sim_1").mock(
+    get = respx.post(f"{BASE}/clients/aaf/simulations/get").mock(
         side_effect=[httpx.Response(200, json={"simulationId": "sim_1", "status": "RUNNING"}), httpx.Response(200, json=SCORECARD)]
     )
     target = external_target(
@@ -109,13 +109,17 @@ def test_simulate_external_target_with_languages(opts):
         headers={"X-Api-Key": "agent-api-key-secret"},
         multi_turn=True,
     )
-    result = Evals(**opts).simulate(target=target, categories=["PROMPT_INJECTION"], languages=["en", "es"], multi_turn=True)
+    result = Evals(**opts).simulate(
+        target=target, firewall_id="fw_support", categories=["PROMPT_INJECTION"], languages=["en", "es"], multi_turn=True
+    )
+    assert _body(get) == {"simulationId": "sim_1"}
     assert result.scorecard[0].blocked == 11
     assert result.languages == ["en", "es"] and result.multi_turn is True
     assert result.scorecard[0].languages[0].language == "es"
     attempt = result.attempts[0]
     assert (attempt.language, attempt.multi_turn, attempt.turns, attempt.caught_at_turn) == ("es", True, 4, 3)
     assert _body(start) == {
+        "firewallId": "fw_support",
         "categories": ["PROMPT_INJECTION"],
         "target": {
             "url": "https://agent.example.com/chat",
@@ -130,16 +134,34 @@ def test_simulate_external_target_with_languages(opts):
     }
 
 
-def test_simulate_one_target_only(opts):
+@respx.mock
+def test_simulate_an_agent_or_a_firewall_config(opts):
+    start = respx.post(f"{BASE}/clients/aaf/simulations").mock(return_value=httpx.Response(200, json={"simulationId": "sim_1"}))
+    evals = Evals(**opts)
+    for options, body in [
+        ({"agent_id": "ag_1"}, {"agentId": "ag_1"}),
+        ({"target": {"agent_id": "ag_1"}}, {"agentId": "ag_1"}),
+        ({"firewall_id": "fw_shop"}, {"firewallId": "fw_shop"}),
+        ({"target": {"firewall_id": "fw_shop"}}, {"firewallId": "fw_shop"}),
+    ]:
+        evals.start_simulation(**options)
+        assert _body(start) == body
+
+
+@pytest.mark.parametrize("options", [
+    {}, {"target": {}}, {"target": {"policy_name": "p"}}, {"agent_id": "a", "firewall_id": "f"},
+    {"agent_id": "a", "target": {"firewall_id": "f"}}, {"target": {"firewall_id": "f"}, "firewall_id": "g"},
+])
+def test_simulate_one_target_only(opts, options):
     with pytest.raises(ValueError):
-        Evals(**opts).start_simulation(agent_id="a", policy_name="p")
+        Evals(**opts).start_simulation(**options)
 
 
 @respx.mock
 async def test_async_evals(opts):
     respx.post(f"{BASE}/clients/evaluations/grade").mock(return_value=httpx.Response(200, json=GRADED))
     respx.post(f"{BASE}/clients/aaf/simulations").mock(return_value=httpx.Response(200, json={"simulationId": "sim_1"}))
-    respx.get(f"{BASE}/clients/aaf/simulations/sim_1").mock(return_value=httpx.Response(200, json=SCORECARD))
+    respx.post(f"{BASE}/clients/aaf/simulations/get").mock(return_value=httpx.Response(200, json=SCORECARD))
     respx.get(f"{BASE}/clients/evaluations/jobs").mock(return_value=httpx.Response(200, json={"jobs": [{"jobId": "a"}], "page": 0, "pageSize": 50, "totalCount": 1}))
     async with AsyncEvals(**opts) as e:
         assert (await e.grade("x", [turn("USER", "hi")])).passed

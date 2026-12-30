@@ -2,6 +2,11 @@
 
 All notable changes to this package are listed here. This project uses semantic versioning.
 
+## 0.5.0 (unreleased)
+
+- Adds `autessa-connectors`: `Connectors` and `AsyncConnectors`.
+- Adds `autessa-webinars`: `Webinars`, `AsyncWebinars` and `embed_snippet`.
+
 ## 0.4.2
 
 - No code changes. Released together with the other packages in this repo.

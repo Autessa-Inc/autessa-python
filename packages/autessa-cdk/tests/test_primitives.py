@@ -201,11 +201,12 @@ def test_app_key_scope_must_be_in_the_project(tmp_path: Path) -> None:
 def test_app_record_gate_names_the_verifier(tmp_path: Path) -> None:
     p = Project("gate")
     verifier = Tool(p, "CheckCaller", config=_API)
-    gate = AuthGate(methods=["APP_RECORD"], verifier_tool=verifier, verify_fields=_FIELDS, subject_arg="accountRef", freshness_minutes=15)
+    gate = AuthGate(methods=["APP_RECORD"], verifier_tool=verifier, verify_fields=_FIELDS, subject_arg="accountRef",
+                    verified_for_minutes=15)
     Tool(p, "GetBalance", config=_API, auth_gate=gate)
     tools = {t["logicalId"]: t for t in _manifest(p, tmp_path)["resources"]["tools"]}
     assert tools["GetBalance"]["tool"]["authGate"] == {
-        "enabled": True, "methods": ["APP_RECORD"], "freshnessMinutes": 15, "verifierToolId": "CheckCaller", "subjectArg": "accountRef",
+        "status": "ON", "methods": ["APP_RECORD"], "verifiedForMinutes": 15, "verifierToolId": "CheckCaller", "subjectArg": "accountRef",
         "verifyFields": [{"name": "pin", "prompt": "Key in your PIN", "minDigits": 6, "maxDigits": 6}],
     }
 
@@ -215,13 +216,15 @@ def test_app_record_gate_names_the_verifier(tmp_path: Path) -> None:
     [
         (AuthGate(methods=["APP_RECORD"], verify_fields=_FIELDS), "verifier_tool"),
         (AuthGate(methods=["APP_RECORD"], verifier_tool="v"), "verify_fields"),
-        (AuthGate(methods=["APP_RECORD"], verifier_tool="v", verify_fields=_FIELDS * 5), "at most 4"),
+        (AuthGate(methods=["APP_RECORD"], verifier_tool="v", verify_fields=_FIELDS * 5), "at most 4 entries"),
         (AuthGate(methods=["APP_RECORD"], verifier_tool="v", verify_fields=[VerifyField("1x", "p")]), "name"),
         (AuthGate(methods=["APP_RECORD"], verifier_tool="v", verify_fields=[VerifyField("x", "p", 9, 3)]), "digits"),
-        (AuthGate(methods=["TOTP"], subject_arg="x"), "subject_arg"),
-        (AuthGate(methods=["SMS"]), "not one of"),
-        (AuthGate(methods=["PASSPHRASE"]), "passphrase_id"),
-        (AuthGate(freshness_minutes=2000), "freshness_minutes"),
+        (AuthGate(methods=["AUTHENTICATOR_CODE"], subject_arg="x"), "subject_arg"),
+        (AuthGate(methods=[]), "methods is empty"),
+        (AuthGate(methods="PASSPHRASE"), "authGate.methods must be a list"),
+        (AuthGate(methods=["SMS"]), "authGate.methods\\[0\\] must be AUTHENTICATOR_CODE, .*not \"SMS\""),
+        (AuthGate(methods=["PASSPHRASE"]), "needs passphrase with PASSPHRASE"),
+        (AuthGate(verified_for_minutes=2000), "authGate.verifiedForMinutes must be 1 to 1440"),
     ],
 )
 def test_gate_refuses_what_the_server_would(gate: AuthGate, why: str) -> None:

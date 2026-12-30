@@ -115,8 +115,8 @@ def make(request, opts):
     def build(server, **options):
         transport = httpx.MockTransport(server.handle)
         if request.param == "sync":
-            return Firewall(**opts, max_attempts=1, http_client=httpx.Client(transport=transport), **options)
-        return AsyncFirewall(**opts, max_attempts=1, http_client=httpx.AsyncClient(transport=transport), **options)
+            return Firewall(**opts, firewall_id="fw_test", max_attempts=1, http_client=httpx.Client(transport=transport), **options)
+        return AsyncFirewall(**opts, firewall_id="fw_test", max_attempts=1, http_client=httpx.AsyncClient(transport=transport), **options)
 
     return build
 
@@ -195,7 +195,10 @@ async def test_renews_shortly_before_the_end_and_keeps_the_old_id_while_autessa_
     s.down = True
     assert await current() == "aafs1.k.1.1.s"
     s.down = False
-    assert await current() == "aafs1.k.2.1.s"
+    s.start_answer = refused(429, "SESSION_RATE_LIMITED")
+    assert await current() == "aafs1.k.1.1.s"
+    s.start_answer = None
+    assert await current() == "aafs1.k.3.1.s"
     s.down = True
     clock.skip(days=9)
     with pytest.raises(AutessaConnectionError):

@@ -27,7 +27,7 @@ from autessa.core import (
 )
 from autessa.core.models import ApprovalDecision, GetApprovalInput, RequestApprovalInput, RequestApprovalOutput
 
-__version__ = "0.4.2"
+__version__ = "0.5.0"
 
 __all__ = [
     "Approvals",

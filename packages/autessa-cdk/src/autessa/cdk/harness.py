@@ -655,8 +655,8 @@ def deployed_chat(
 ) -> DeployedChat:
     """Chat with ``agent`` in ``stage``'s tenant (``chat --stage``). With the stage's deploy key (its
     ``deployKeyEnv``; it needs the "Chat with agents from your machine" permission), sets up the tenant's
-    ``local-harness-agent`` with the agent's entry as build writes it, the stage's variable values and the agent's
-    firewall setting (it is created the first time), then talks to it. Its tools, table and MCP server are the ones
+    ``local-harness-agent`` with the agent's entry as build writes it, its firewall config included, and the stage's
+    variable values (it is created the first time), then talks to it. Its tools, table and MCP server are the ones
     deployed to the stage, and they run in Autessa. Nothing is deployed: deploy history and rollback don't change.
     ``agent`` is the agent's logicalId or name. Call :meth:`DeployedChat.close` when done."""
     from autessa.core import AutessaClient, AutessaError, extra_headers_from_env, merge_headers
@@ -670,7 +670,7 @@ def deployed_chat(
         raise HarnessError(str(exc)) from None
     credential_source = target.deploy_key_env if env.get(target.deploy_key_env) else "AUTESSA_DEPLOY_KEY"
 
-    # The agent's entry exactly as the deploy sends it, with the stage's variable values and firewall setting.
+    # The agent's entry exactly as the deploy sends it, its firewall config included, with the stage's variable values.
     manifest = build(root, skip_build=True).manifest
     agents = [a for a in (manifest.get("resources") or {}).get("agents") or [] if isinstance(a, Mapping)]
     entry = next((a for a in agents if a.get("logicalId") == agent), None) \
@@ -683,12 +683,8 @@ def deployed_chat(
         if isinstance(v, Mapping) and v.get("defaultValue") is not None:
             variables[name] = v["defaultValue"]
     variables.update(target.variables)
-    firewall = next((f.get("setting") for f in manifest.get("firewallPolicies") or []
-                     if isinstance(f, Mapping) and f.get("agent") == entry.get("logicalId")), None)
 
     body: dict[str, Any] = {"stage": target.name, "agent": entry, "variables": variables}
-    if firewall is not None:
-        body["firewall"] = firewall
     from .deploy import TENANT_HEADER
 
     client = AutessaClient(

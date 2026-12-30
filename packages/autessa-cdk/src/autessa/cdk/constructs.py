@@ -36,6 +36,16 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, ClassVar, Literal
 
+from .firewall import (
+    FIREWALL_POLICY_GONE,
+    external_agent_name_is_wrong,
+    firewall_config_problems,
+    firewall_references,
+    company_firewall_problems,
+    old_tool_settings,
+    permission_problems,
+    tool_setting_problems,
+)
 from .wire import column_value
 
 __all__ = [
@@ -80,6 +90,8 @@ __all__ = [
     "Metric",
     "Alarm",
     "Content",
+    "ExternalAgent",
+    "CompanyFirewallSettings",
     "FirewallPolicy",
     "SecretRef",
     "Role",
@@ -272,14 +284,10 @@ class Project:
             "metadata": _drop_none({"name": self.name, "description": self.description, "tags": self.tags}),
             "resources": {},
             "permissions": {},
-            "firewallPolicies": [],
             "variables": [v.to_manifest() for v in self.variables],
         }
         for c in self.constructs:
             target = frag["permissions"] if c.section == "permissions" else frag["resources"]
-            if c.section == "firewallPolicies":
-                frag["firewallPolicies"].append(c.to_manifest())
-                continue
             target.setdefault(c.collection, []).append(c.to_manifest())
             if isinstance(c, Table) and c.role_only:
                 frag["permissions"].setdefault("roleOnlyTables", []).append(c.logical_id)
@@ -340,6 +348,41 @@ class Construct:
 
     def to_manifest(self) -> dict[str, Any]:
         return {"logicalId": self.logical_id, **_drop_none(self._body())}
+
+
+#: The settings that name another resource of the project. A construct given there becomes its logical id.
+_REF_SETTINGS = ("toolId", "mcpServerId")
+
+
+def _settings(where: str, value: Any, name: str = "") -> Any:
+    """A copy of firewall settings as the manifest has them. ``where`` starts the message when one can't be written."""
+    if isinstance(value, Variable):
+        return value.placeholder
+    if isinstance(value, Construct):
+        if name in _REF_SETTINGS:
+            return value.logical_id
+        raise ConstructError(f"{where}{name or 'the settings'} can't be {value!r}. Only toolId and mcpServerId take a construct.")
+    if isinstance(value, Mapping):
+        return {k: _settings(where, v, str(k)) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_settings(where, v, name) for v in value]
+    return value
+
+
+def _refuse(where: str, problems: Sequence[str]) -> None:
+    """Refuse settings the deploy API would. ``where`` starts the message."""
+    if problems:
+        raise ConstructError(f"{where}{' '.join(problems)}")
+
+
+def _firewall_config(where: str, firewall: Any, *, external: bool) -> dict[str, Any]:
+    """An agent's firewall config as the manifest has it, checked."""
+    where = f"{where}, firewall: "
+    config = _settings(where, firewall)
+    # A policy's own settings, written straight on the agent.
+    policy = isinstance(config, Mapping) and "mode" in config
+    _refuse(where, [FIREWALL_POLICY_GONE] if policy else firewall_config_problems(config, external=external))
+    return config
 
 
 @dataclass
@@ -779,49 +822,71 @@ class VerifyField:
         return _drop_none({"name": self.name, "prompt": self.prompt, "minDigits": self.min_digits, "maxDigits": self.max_digits})
 
 
-_GATE_METHODS = ("WORD_OF_DAY", "PASSPHRASE", "TOTP", "PUSH_APPROVE", "APP_RECORD")
 _FIELD_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,63}$")
+#: What these were called, with their names in a manifest: a Tool refuses them and says what they are now.
+_OLD_GATE_SETTINGS = {"enabled": "enabled", "freshness_minutes": "freshnessMinutes", "passphrase_id": "passphraseId"}
 
 
-@dataclass
+@dataclass(init=False)
 class AuthGate:
-    """Verify before use: before an agent runs the tool, the person proves who they are, whatever the firewall's mode.
+    """Verify before use: before any agent runs the tool, the person proves who they are, also when the agent's firewall
+    is off.
 
     With ``APP_RECORD``, a caller who isn't a member keys in ``verify_fields``, ``verifier_tool`` checks them against the
     app's own records and answers ``{verified, subject}``, and ``subject`` fills ``subject_arg``, so the tool acts only
     for that person.
 
     Args:
-        methods: Each is asked in turn. Leave out for the company's own methods.
-        passphrase_id: Which company passphrase ``PASSPHRASE`` asks for.
-        freshness_minutes: A verification older than this is asked again. 1 to 1440.
+        methods: ``AUTHENTICATOR_CODE``, ``APPROVE_ON_PHONE``, ``WORD_OF_THE_DAY``, ``PASSPHRASE`` or ``APP_RECORD``. The
+            person must pass all of them. Leave out for the company's, from Company Firewall Settings; one is enough
+            then.
+        passphrase: With ``PASSPHRASE``: the passphrase's name in the company. Never the phrase itself.
+        verified_for_minutes: How long verifying lasts for this tool, 1 to 1440. Leave out for as long as Company
+            Firewall Settings say.
         verifier_tool: ``APP_RECORD``: the tool that checks what the caller keys in.
         verify_fields: ``APP_RECORD``: what the caller keys in, at most four.
         subject_arg: ``APP_RECORD``: the argument of this tool that the verified person's id always fills.
+        status: ``ON`` (the default here, since you wrote a gate) or ``OFF``.
     """
 
-    methods: Sequence[str] | None = None
-    passphrase_id: str | None = None
-    freshness_minutes: int | None = None
-    verifier_tool: Any = None
-    verify_fields: Sequence[VerifyField] = field(default_factory=list)
-    subject_arg: str | None = None
-    enabled: bool = True
+    methods: Sequence[str] | None
+    passphrase: str | None
+    verified_for_minutes: int | str | None
+    verifier_tool: Any
+    verify_fields: Sequence[VerifyField]
+    subject_arg: str | None
+    status: str
+
+    def __init__(
+        self,
+        methods: Sequence[str] | None = None,
+        passphrase: str | None = None,
+        verified_for_minutes: int | str | None = None,
+        verifier_tool: Any = None,
+        verify_fields: Sequence[VerifyField] = (),
+        subject_arg: str | None = None,
+        status: str = "ON",
+        **old: Any,
+    ) -> None:
+        for name in old:
+            if name not in _OLD_GATE_SETTINGS:
+                raise TypeError(f"AuthGate got an unexpected keyword argument {name!r}")
+        self.methods, self.passphrase, self.verified_for_minutes = methods, passphrase, verified_for_minutes
+        self.verifier_tool, self.verify_fields, self.subject_arg = verifier_tool, list(verify_fields), subject_arg
+        self.status = status
+        self._old = {_OLD_GATE_SETTINGS[name]: value for name, value in old.items()}
 
     def check(self, tool: str) -> None:
+        """The rules between a gate's settings. A :class:`Tool` checks each setting on its own first."""
+
         def fail(why: str) -> None:
             raise ConstructError(f"Tool {tool}: {why}")
 
         methods = list(self.methods or [])
-        for m in methods:
-            if m not in _GATE_METHODS:
-                fail(f"auth gate method {m!r} is not one of {', '.join(_GATE_METHODS)}.")
         if self.methods is not None and not methods:
-            fail("auth gate methods is empty. Leave it out for the company's own methods.")
-        if "PASSPHRASE" in methods and not self.passphrase_id:
-            fail("the auth gate needs passphrase_id with PASSPHRASE.")
-        if self.freshness_minutes is not None and not 1 <= self.freshness_minutes <= 1440:
-            fail("freshness_minutes must be 1 to 1440.")
+            fail("auth gate methods is empty. Leave it out for the usual methods.")
+        if "PASSPHRASE" in methods and not self.passphrase:
+            fail("the auth gate needs passphrase with PASSPHRASE: its name, never the phrase itself.")
         if "APP_RECORD" not in methods:
             if self.subject_arg:
                 fail("subject_arg works with APP_RECORD.")
@@ -830,26 +895,26 @@ class AuthGate:
             fail("the auth gate needs verifier_tool with APP_RECORD.")
         if not self.verify_fields:
             fail("the auth gate needs verify_fields with APP_RECORD: what the caller keys in.")
-        if len(self.verify_fields) > 4:
-            fail("verify_fields can ask for at most 4 things.")
         for f in self.verify_fields:
             if not _FIELD_NAME.match(f.name or "") or not (f.prompt or "").strip():
                 fail("each verify field needs a name (letters, digits, _) and a prompt.")
             low = 1 if f.min_digits is None else f.min_digits
             high = 32 if f.max_digits is None else f.max_digits
-            if low < 1 or high > 32 or low > high:
-                fail(f"verify field {f.name!r} takes between 1 and 32 digits.")
+            # A {{variable}} is filled in at deploy, so it can't be compared here.
+            if not isinstance(low, str) and not isinstance(high, str) and low > high:
+                fail(f"verify field {f.name!r} takes between 1 and 32 digits, and min_digits can't be above max_digits.")
 
     def to_manifest(self) -> dict[str, Any]:
         return _drop_none(
             {
-                "enabled": self.enabled,
-                "methods": list(self.methods) if self.methods is not None else None,
-                "passphraseId": self.passphrase_id,
-                "freshnessMinutes": self.freshness_minutes,
+                "status": self.status,
+                "methods": list(self.methods) if isinstance(self.methods, tuple) else self.methods,
+                "passphrase": self.passphrase,
+                "verifiedForMinutes": self.verified_for_minutes,
                 "verifierToolId": _ref(self.verifier_tool),
                 "verifyFields": [f.to_manifest() for f in self.verify_fields],
                 "subjectArg": self.subject_arg,
+                **self._old,
             }
         )
 
@@ -866,6 +931,13 @@ class Tool(Construct):
         secrets: The :class:`SecretRef` secrets the tool's script reads. The deploy checks they exist first.
         config: Any other tool settings.
         auth_gate: Verify before use. See :class:`AuthGate`.
+        disclosure: Sensitive records: whether the tool returns sensitive data (``{"returnsSensitiveData": "YES"}``), and
+            how its records are counted (``countBy``, ``recordPath``, ``label``).
+        tool_call_checks: What is looked for in the tool's calls and results: ``promptInjectionInResults``,
+            ``secretsInToolCalls`` and ``sensitiveDataInToolCalls``.
+
+    ``auth_gate``, ``disclosure`` and ``tool_call_checks`` count as soon as they are deployed, for every agent that uses
+    the tool. Left out, what is set in the tenant stays; taken out of a project that had it, it goes back to its default.
     """
 
     kind = "Tool"
@@ -885,9 +957,17 @@ class Tool(Construct):
         config: Mapping[str, Any] | None = None,
         auth_gate: AuthGate | None = None,
         secrets: Sequence[Any] | None = None,
+        disclosure: Mapping[str, Any] | None = None,
+        tool_call_checks: Mapping[str, Any] | None = None,
     ) -> None:
         if not source and "toolConfig" not in (config or {}):
             raise ConstructError(f"Tool {logical_id}: give source, or a built-in tool type in config['toolConfig'].")
+        blocks = {
+            "authGate": auth_gate.to_manifest() if auth_gate else None,
+            "disclosure": _settings(f"Tool {logical_id}: disclosure.", disclosure),
+            "toolCallChecks": _settings(f"Tool {logical_id}: toolCallChecks.", tool_call_checks),
+        }
+        _refuse(f"Tool {logical_id}{' ' if old_tool_settings(blocks) else ': '}", tool_setting_problems(blocks))
         if auth_gate:
             auth_gate.check(logical_id)
         super().__init__(project, logical_id)
@@ -899,6 +979,7 @@ class Tool(Construct):
         self.connectors = connectors
         self.config = dict(config or {})
         self.auth_gate = auth_gate
+        self.disclosure, self.tool_call_checks = blocks["disclosure"], blocks["toolCallChecks"]
         self.secrets = list(secrets or [])
 
     def dependencies(self) -> list[str]:
@@ -906,8 +987,14 @@ class Tool(Construct):
         return (_refs(self.secrets) or []) + ([verifier] if verifier else [])
 
     def _body(self) -> dict[str, Any]:
-        gate = self.auth_gate.to_manifest() if self.auth_gate else None
-        tool = _drop_none({"description": self.description, **self.config, "authGate": gate})
+        tool = _drop_none({"description": self.description, **self.config})
+        blocks = {
+            "authGate": self.auth_gate.to_manifest() if self.auth_gate else None,
+            "disclosure": self.disclosure,
+            "toolCallChecks": self.tool_call_checks,
+        }
+        # {} is a setting too: every default.
+        tool.update({name: block for name, block in blocks.items() if block is not None})
         if self.inputs and "arguments" not in tool:
             # Autessa stores a tool's inputs as arguments; inputSchema alone deploys a tool an agent can't call.
             tool["arguments"] = _arguments(self.inputs)
@@ -947,6 +1034,8 @@ def _saved_method_tool(
     fixed: Mapping[str, Any] | None,
     config: Mapping[str, Any] | None,
     auth_gate: AuthGate | None,
+    disclosure: Mapping[str, Any] | None,
+    tool_call_checks: Mapping[str, Any] | None,
 ) -> Tool:
     fixed = dict(fixed or {})
     known = [*required, *optional]
@@ -965,7 +1054,10 @@ def _saved_method_tool(
             "argumentSchema": {"type": "integer" if k in _INTEGER_SETTINGS else "string"},
         }
     body = {**(config or {}), "toolConfig": {"toolType": tool_type, "config": settings}, "arguments": arguments}
-    return Tool(project, logical_id, name=name, description=description, config=body, auth_gate=auth_gate)
+    return Tool(
+        project, logical_id, name=name, description=description, config=body, auth_gate=auth_gate, disclosure=disclosure,
+        tool_call_checks=tool_call_checks,
+    )
 
 
 def save_method_link_tool(
@@ -978,6 +1070,8 @@ def save_method_link_tool(
     fixed: Mapping[str, Any] | None = None,
     config: Mapping[str, Any] | None = None,
     auth_gate: AuthGate | None = None,
+    disclosure: Mapping[str, Any] | None = None,
+    tool_call_checks: Mapping[str, Any] | None = None,
 ) -> Tool:
     """A hosted link where a customer saves a card or bank account and sets their own maximum.
 
@@ -991,7 +1085,8 @@ def save_method_link_tool(
         "AUTESSA_PAYMENTS_SAVE_METHOD_LINK",
         ["connectorId"],
         ["customerId", "customerEmail", "customerName", "terms", "returnUrl", "expiresInHours"],
-        project, logical_id, name, description, inputs, fixed, config, auth_gate,
+        project, logical_id, name, description, inputs, fixed, config, auth_gate, disclosure,
+        tool_call_checks,
     )
 
 
@@ -1005,11 +1100,14 @@ def list_methods_tool(
     fixed: Mapping[str, Any] | None = None,
     config: Mapping[str, Any] | None = None,
     auth_gate: AuthGate | None = None,
+    disclosure: Mapping[str, Any] | None = None,
+    tool_call_checks: Mapping[str, Any] | None = None,
 ) -> Tool:
     """A customer's saved payment methods, as a receipt shows them."""
     return _saved_method_tool(
         "AUTESSA_PAYMENTS_LIST_METHODS", ["connectorId", "customerId"], [],
-        project, logical_id, name, description, inputs, fixed, config, auth_gate,
+        project, logical_id, name, description, inputs, fixed, config, auth_gate, disclosure,
+        tool_call_checks,
     )
 
 
@@ -1023,11 +1121,14 @@ def revoke_method_tool(
     fixed: Mapping[str, Any] | None = None,
     config: Mapping[str, Any] | None = None,
     auth_gate: AuthGate | None = None,
+    disclosure: Mapping[str, Any] | None = None,
+    tool_call_checks: Mapping[str, Any] | None = None,
 ) -> Tool:
     """Removes a saved payment method. It stops being chargeable at once."""
     return _saved_method_tool(
         "AUTESSA_PAYMENTS_REVOKE_METHOD", ["connectorId", "customerId", "methodId"], [],
-        project, logical_id, name, description, inputs, fixed, config, auth_gate,
+        project, logical_id, name, description, inputs, fixed, config, auth_gate, disclosure,
+        tool_call_checks,
     )
 
 
@@ -1041,47 +1142,17 @@ def charge_saved_method_tool(
     fixed: Mapping[str, Any] | None = None,
     config: Mapping[str, Any] | None = None,
     auth_gate: AuthGate | None = None,
+    disclosure: Mapping[str, Any] | None = None,
+    tool_call_checks: Mapping[str, Any] | None = None,
 ) -> Tool:
     """Charges a variable amount to a saved method, up to the customer's maximum. ``idempotencyKey`` is one per bill."""
     return _saved_method_tool(
         "AUTESSA_PAYMENTS_CHARGE_SAVED_METHOD",
         ["connectorId", "customerId", "methodId", "amountCents", "idempotencyKey"],
         ["description"],
-        project, logical_id, name, description, inputs, fixed, config, auth_gate,
+        project, logical_id, name, description, inputs, fixed, config, auth_gate, disclosure,
+        tool_call_checks,
     )
-
-
-#: The settings Autessa accepts in a firewall policy. Anything else is refused at deploy, so ``build`` refuses it first.
-FIREWALL_POLICY_SETTINGS: tuple[str, ...] = (
-    "agentSetting", "anomaly", "callerId", "challenge", "checkToolResults", "disclosure", "egressAllowlist", "failMode",
-    "injectionThreshold", "judgeEnabled", "maxRowsReadPerRun", "mode", "profile", "rules", "safeReply",
-    "scanEveryToolCall", "sensitiveDataOut", "session", "socialEngineering", "toolAllowlist", "toolDefinitions",
-    "toolResults", "voiceAuthenticity", "watermark", "wordOfDay",
-)
-
-
-class FirewallPolicy(Construct):
-    """A named firewall policy (its sections and rules); see :data:`FIREWALL_POLICY_SETTINGS` for the names."""
-
-    kind = "FirewallPolicy"
-    collection = "firewallPolicies"
-    section = "firewallPolicies"
-
-    def __init__(self, project: Project, logical_id: str, *, policy: Mapping[str, Any], name: str | None = None) -> None:
-        super().__init__(project, logical_id)
-        unknown = [k for k in policy if k not in FIREWALL_POLICY_SETTINGS]
-        if unknown:
-            quoted = ", ".join(f'"{k}"' for k in unknown)
-            raise ConstructError(
-                f"FirewallPolicy {logical_id}: {quoted} isn't a firewall setting. "
-                f"Use: {', '.join(FIREWALL_POLICY_SETTINGS)}. "
-                "To block prompt injection, set injectionThreshold and add a BLOCK rule on injection.score."
-            )
-        self.name = name or logical_id
-        self.policy = dict(policy)
-
-    def _body(self) -> dict[str, Any]:
-        return {"name": self.name, "policy": self.policy}
 
 
 MCP_AUTH_TYPES = ("NONE", "API_KEY", "BEARER_TOKEN", "BASIC_AUTH", "CUSTOM_HEADERS")
@@ -1164,21 +1235,38 @@ def _model_settings(model: str | None) -> dict[str, Any]:
     return {"customModel": {"modelId": model}}
 
 
+def _agent_tool(where: str, entry: Any) -> tuple[str, Any]:
+    """An entry in an agent's ``tools``: ``(the tool's logical id, what this agent may do with it)``."""
+    if not isinstance(entry, Mapping):
+        return str(_ref(entry)), None
+    unknown = [k for k in entry if k not in ("tool", "permission")]
+    if unknown or not entry.get("tool"):
+        why = f"has no {unknown[0]!r}" if unknown else "needs the tool"
+        raise ConstructError(f'{where} {why}. Write {{"tool": the tool, "permission": what this agent may do with it}}.')
+    return str(_ref(entry["tool"])), _settings(f"{where}.", entry.get("permission"), "permission")
+
+
 class Agent(Construct):
     """An Autessa agent.
 
     The short form needs only ``instructions`` and ``model``::
 
         Agent(project, "Support", instructions="Help customers track orders.", model="small",
-              tools=[lookup], firewall={"policy": {"mode": "ENFORCE"}})
+              tools=[lookup, {"tool": refund, "permission": "WAIT_FOR_APPROVAL"}],
+              firewall={"userInputs": {"promptInjection": "BLOCK"}})
 
     Args:
         instructions: What the agent does and how (its prompt).
         model: ``small``, ``large`` or a model catalog slug (often a stage variable).
-        tools: Tools it can call.
-        firewall: The firewall policy that guards it: a :class:`FirewallPolicy`, its logical id, or
-            its settings (``{"policy": {...}, "name": ...}``, or the policy itself), which make a
-            policy named ``<logical id>Firewall``.
+        tools: Tools it can call, each a tool or ``{"tool": ..., "permission": ...}``. ``permission`` is what this agent
+            may do with the tool: ``ALLOWED`` (the default), ``VERIFY_FIRST``, ``WAIT_FOR_APPROVAL`` (a company admin
+            approves the call first) or ``BLOCKED``. It counts as soon as it is deployed, also when the agent's firewall
+            is off. Left out, what is set in the tenant stays; taken out of a project that had it, the tool is allowed.
+        firewall: The agent's whole firewall config, in the manifest's own names: everything it checks, limits and asks
+            for. ``toolId`` and ``mcpServerId`` take a construct or a logical id. A setting that isn't here has its
+            default, so taking one out puts it back; ``{}`` is a firewall with every default, which only records. Left
+            out, the project doesn't manage it, and what is set in the tenant stays. Taken out of a project that had it,
+            it is deleted, and nothing is checked for this agent.
         memory: Conversation memory settings (``True``, or a mapping), sent as the agent's ``memory``.
         greeting: The first thing the agent says (voice and chat).
         voice: The voice it speaks with on calls.
@@ -1201,7 +1289,7 @@ class Agent(Construct):
         model: str | None = None,
         name: str | None = None,
         tools: Sequence[Any] | None = None,
-        firewall: Any = None,
+        firewall: Mapping[str, Any] | None = None,
         memory: bool | Mapping[str, Any] | None = None,
         table: Any = None,
         mcp_server: Any = None,
@@ -1220,33 +1308,17 @@ class Agent(Construct):
             raise ConstructError(f"Agent {logical_id}: memory must be True, False or a mapping of settings.")
         if tools is not None and (isinstance(tools, (str, Mapping)) or not isinstance(tools, Sequence)):
             raise ConstructError(f"Agent {logical_id}: tools must be a list of tools or logical ids.")
+        may = [_agent_tool(f"Agent {logical_id}: tools[{i}]", t)[1] if t else None for i, t in enumerate(tools or [])]
+        _refuse(f"Agent {logical_id}: ", permission_problems([{"permission": p} for p in may]))
+        #: The firewall config as the manifest has it; None when the project doesn't manage it.
+        self.firewall = None if firewall is None else _firewall_config(f"Agent {logical_id}", firewall, external=False)
         super().__init__(project, logical_id)
         self.name = name or logical_id
         self.instructions, self.model = instructions, model
         self.memory = dict(memory) if isinstance(memory, Mapping) else memory
         self.greeting, self.voice, self.max_iterations = greeting, voice, max_iterations
         self.tools, self.table, self.mcp_server = tools, table, mcp_server
-        self._firewall_ref = self._firewall(project, firewall) if firewall is not None else None
         self.config = dict(agent or {})
-
-    def _firewall(self, project: Project, firewall: Any) -> Any:
-        if isinstance(firewall, (Construct, str)):
-            return firewall
-        if not isinstance(firewall, Mapping):
-            raise ConstructError(
-                f"Agent {self.logical_id}: firewall must be a FirewallPolicy, its logical id, or its settings."
-            )
-        props = dict(firewall)
-        if isinstance(props.get("policy"), Mapping):
-            policy, policy_name = props["policy"], props.get("name")
-        else:
-            policy, policy_name = props, None
-        return FirewallPolicy(project, f"{self.logical_id}Firewall", policy=policy, name=policy_name)
-
-    @property
-    def firewall(self) -> Any:
-        """The firewall policy that guards this agent (a construct or a logical id), or None."""
-        return self._firewall_ref
 
     def settings(self) -> dict[str, Any]:
         """The agent's settings as deployed, in the platform's field names: the short form, then ``agent`` on top.
@@ -1273,23 +1345,35 @@ class Agent(Construct):
         return _drop_none({**short, **self.config})
 
     def dependencies(self) -> list[str]:
-        others = (_ref(self.mcp_server), _ref(self.table), _ref(self._firewall_ref))
-        return (_refs(self.tools) or []) + [r for r in others if r]
+        tools, servers = firewall_references(self.firewall)
+        others = (_ref(self.mcp_server), _ref(self.table), *tools, *servers)
+        return [ref for ref, _ in self._tool_entries()] + [r for r in others if r]
+
+    def _tool_entries(self) -> list[tuple[str, Any]]:
+        """Each of the agent's tools by logical id, with what this agent may do with it."""
+        return [_agent_tool(f"Agent {self.logical_id}: tools[{i}]", t) for i, t in enumerate(self.tools or []) if t]
+
+    def to_manifest(self) -> dict[str, Any]:
+        out = super().to_manifest()
+        if self.firewall is not None:  # {} is meaningful: a firewall with every default
+            out["firewall"] = copy.deepcopy(self.firewall)
+        return out
 
     def _body(self) -> dict[str, Any]:
-        tool_refs = _refs(self.tools)
+        entries = self._tool_entries()
+        tool_refs = [ref for ref, _ in entries]
         # The deploy reads the agent's name in its settings; a passthrough name still wins.
         agent = {"name": self.name, **self.settings()}
         if tool_refs:
             # The deploy wires an agent's tools from agent.tools (each toolId becomes the tool's id in the tenant);
             # toolRefs only orders the deploy. Without this the agent is created with no tools.
-            agent = {**agent, "tools": [{"toolId": ref} for ref in tool_refs]}
+            tools = [{"toolId": ref} if may is None else {"toolId": ref, "permission": may} for ref, may in entries]
+            agent = {**agent, "tools": tools}
         return {
             "agent": agent,
             "toolRefs": tool_refs,
             "autessaDbTableRef": _ref(self.table),
             "mcpServerRef": _ref(self.mcp_server),
-            "firewallPolicyRef": _ref(self._firewall_ref),
         }
 
 
@@ -1712,6 +1796,7 @@ _EXTERNAL_AGENT_KEYS = {
     "auth_secret": "authSecretRef",
     "authSecret": "authSecretRef",
     "redact_after_call": "redactAfterCall",
+    "firewall_id": "firewallId",
 }
 
 
@@ -1719,7 +1804,14 @@ def _external_agent(logical_id: str, cfg: Mapping[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for key, value in cfg.items():
         key = _EXTERNAL_AGENT_KEYS.get(key, key)
-        if key == "authSecretRef" or isinstance(value, Construct):
+        if key == "firewallId" and isinstance(value, Construct):
+            if not isinstance(value, ExternalAgent):
+                raise ConstructError(
+                    f"PhoneNumber {logical_id}: firewallId can't be {value!r}. Give an ExternalAgent of this project, or the "
+                    "firewallId of another one in the company."
+                )
+            value = value.firewall_id
+        elif key == "authSecretRef" or isinstance(value, Construct):
             value = _ref(value)
         out[key] = value
     if not out.get("url"):
@@ -1728,6 +1820,11 @@ def _external_agent(logical_id: str, cfg: Mapping[str, Any]) -> dict[str, Any]:
         raise ConstructError(f"PhoneNumber {logical_id}: external_agent mode must be AUDIO or TEXT.")
     if out.get("authSecretName") and out.get("authSecretRef"):
         raise ConstructError(f"PhoneNumber {logical_id}: give auth_secret_name or auth_secret, not both.")
+    if out.get("firewall"):
+        raise ConstructError(
+            f"PhoneNumber {logical_id}: firewall is gone. Set firewallId instead: the ExternalAgent whose firewall config "
+            "checks the calls."
+        )
     return _drop_none(out)
 
 
@@ -1745,8 +1842,10 @@ class PhoneNumber(Construct):
         country, area_code, capabilities: The requirement, when there is no ``number``.
         agent: Route calls to this agent, or
         external_agent: to your own agent, for example ``{"url": "wss://...",
-            "mode": "AUDIO", "auth_secret": secret_ref, "firewall": True,
-            "redact_after_call": True}``.
+            "mode": "AUDIO", "auth_secret": secret_ref, "firewallId": voice_bot,
+            "redact_after_call": True}``. ``firewallId`` is whose firewall config
+            checks the calls: an :class:`ExternalAgent` of this project, or the
+            ``firewallId`` of another one in the company as text.
         voice, greeting: How the number answers.
     """
 
@@ -1783,6 +1882,10 @@ class PhoneNumber(Construct):
         self.country, self.area_code, self.capabilities = country, area_code, list(capabilities)
         self.agent = agent
         self.external_agent = _external_agent(logical_id, external_agent) if external_agent is not None else None
+        # The project's own external agent, when one is given: a deploy makes it first.
+        given = external_agent or {}
+        firewall_agent = given.get("firewallId") or given.get("firewall_id")
+        self._firewall_agent = firewall_agent.logical_id if isinstance(firewall_agent, ExternalAgent) else None
         self.voice = None if voice is None else str(voice)
         self.greeting = None if greeting is None else str(greeting)
 
@@ -1790,7 +1893,7 @@ class PhoneNumber(Construct):
         if self.agent is not None:
             return [str(_ref(self.agent))]
         secret = (self.external_agent or {}).get("authSecretRef")
-        return [secret] if secret else []
+        return [ref for ref in (secret, self._firewall_agent) if ref]
 
     def _body(self) -> dict[str, Any]:
         routing = {"agentRef": _ref(self.agent)} if self.agent is not None else {"externalAgent": self.external_agent}
@@ -2648,6 +2751,97 @@ def _content_when_added_later(
             raise ConstructError(
                 f'{where}: whenAddedLater sets "{column}", whose policy is {p}. A column the rows also have takes policy ADD.'
             )
+
+
+class ExternalAgent(Construct):
+    """An agent that runs in your own app, with its firewall config.
+
+    Autessa makes its ``firewallId`` the first time it is deployed, and it stays the same after that, also when you rename
+    the agent here. Your app sends it with every check::
+
+        voice_bot = ExternalAgent(project, "VoiceBot", name="Voice bot",
+                                  firewall={"userInputs": {"promptInjection": "BLOCK"}})
+        PhoneNumber(project, "MainLine", number="+12065550100",
+                    external_agent={"url": url, "mode": "AUDIO", "firewallId": voice_bot})
+
+    In a tool or an app's files, write ``{{ref:VoiceBot}}`` where you need the ``firewallId``. Taken out of the project, a
+    deploy with prune deletes it: checks with its ``firewallId`` are refused, and calls to phone numbers connected to it
+    come through unchecked.
+
+    Args:
+        name: Its name in Autessa (default: the logical id). An Autessa agent of the company can't have the same one.
+        firewall: Its firewall config, written as an :class:`Agent`'s. Left out, every setting has its default: it only
+            records.
+    """
+
+    kind = "ExternalAgent"
+    collection = "externalAgents"
+
+    def __init__(
+        self, project: Project, logical_id: str, *, name: str | None = None, firewall: Mapping[str, Any] | None = None
+    ) -> None:
+        where = f"ExternalAgent {logical_id}"
+        if name is not None and external_agent_name_is_wrong(name):
+            raise ConstructError(f"{where}: name must be 1 to 120 characters.")
+        #: The firewall config as the manifest has it.
+        self.firewall = _firewall_config(where, {} if firewall is None else firewall, external=True)
+        super().__init__(project, logical_id)
+        self.name = logical_id if name is None else name
+
+    @property
+    def firewall_id(self) -> str:
+        """What the deploy fills in with the agent's ``firewallId``: ``{{ref:<logical id>}}``."""
+        return self.id_ref
+
+    def to_manifest(self) -> dict[str, Any]:
+        return {"logicalId": self.logical_id, "name": self.name, "firewall": copy.deepcopy(self.firewall)}
+
+
+class CompanyFirewallSettings(Construct):
+    """The Company Firewall Settings: how people verify who they are, for every agent in the company.
+
+    One per project, and only a company admin can deploy them. A setting that isn't here has its default. A passphrase
+    itself is never here: add it in Autessa, and give its name in ``passphrase``. An agent leaves out a way that doesn't
+    fit it with ``verification.skipMethods`` in its ``firewall``::
+
+        CompanyFirewallSettings(project, "Security", {
+            "wordOfTheDay": {"status": "ON", "timeZone": "America/New_York"},
+            "methods": ["AUTHENTICATOR_CODE", "WORD_OF_THE_DAY"],
+        })
+
+    Taken out of the project, a deploy with prune puts every setting back to its default, unless the company had them
+    before the project.
+
+    Args:
+        settings: ``wordOfTheDay``, ``methods``, ``passphrase``, ``verifiedForMinutes``, ``maxAttempts``,
+            ``lockoutMinutes`` and ``lockoutEnds``. The people in ``duressWord.alsoAlert`` are named by email.
+    """
+
+    kind = "CompanyFirewallSettings"
+    collection = "companyFirewallSettings"
+
+    def __init__(self, project: Project, logical_id: str, settings: Mapping[str, Any]) -> None:
+        where = f"CompanyFirewallSettings {logical_id}: "
+        self.settings = _settings(where, settings)
+        if self.settings is None:
+            raise ConstructError(f"{where}The settings must be an object.")
+        _refuse(where, company_firewall_problems(self.settings))
+        super().__init__(project, logical_id)
+        other = next((c for c in project.constructs if isinstance(c, CompanyFirewallSettings) and c is not self), None)
+        if other:
+            raise ConstructError(
+                f"{where}the project has them already, as {other.logical_id}. A company has one set of them."
+            )
+
+    def to_manifest(self) -> dict[str, Any]:
+        return {"logicalId": self.logical_id, "settings": copy.deepcopy(self.settings)}
+
+
+class FirewallPolicy:
+    """Gone: each agent has its own firewall config, ``firewall`` on the :class:`Agent`. Making one raises."""
+
+    def __init__(self, *_args: Any, **_kwargs: Any) -> None:
+        raise ConstructError(FIREWALL_POLICY_GONE)
 
 
 class SecretRef(Construct):

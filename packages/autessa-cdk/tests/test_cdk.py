@@ -223,7 +223,7 @@ def test_build_example_is_valid_and_hashes_files(project_dir):
         "number": "+12065550100",
         "routing": {"externalAgent": {
             "url": "wss://agent.example.com/calls", "mode": "AUDIO", "authSecretRef": "BridgeToken",
-            "firewall": True, "redactAfterCall": True,
+            "firewallId": "{{ref:AfterHoursAgent}}", "redactAfterCall": True,
         }},
     }
     app = m["apps"][0]
@@ -235,7 +235,16 @@ def test_build_example_is_valid_and_hashes_files(project_dir):
         {"table": "Orders", "role": "Support", "rowPredicate": {"column": "ownerId", "equals": "{{user.id}}"}}
     ]
     assert m["permissions"]["grants"][1]["principal"] == {"type": "TEAM", "name": "Operations"}
-    assert m["firewallPolicies"][0]["agent"] == "OrderAgent"
+    assert m["resources"]["agents"][0]["firewall"] == {
+        "userInputs": {"promptInjection": "BLOCK"},
+        "data": {"sensitiveRecordLimits": [{"max": 20, "scope": "PERSON", "window": "DAY"}]},
+    }
+    assert m["resources"]["externalAgents"] == [{
+        "logicalId": "AfterHoursAgent", "name": "After-hours agent",
+        "firewall": {"userInputs": {"promptInjection": "BLOCK"}, "agentResponseChecks": {"secrets": "REDACT"}},
+    }]
+    assert m["resourceDependencies"]["AfterHoursLine"] == ["BridgeToken", "AfterHoursAgent"]
+    assert "firewallPolicies" not in m
     assert m["variables"]["model"] == {"defaultValue": "small"}
     assert not any("not deployed by the deploy API" in w for w in result.warnings)
     assert app["auth"] == {"mode": "COMPANY_MEMBERS"} and "entry" not in app
@@ -517,6 +526,17 @@ def test_format_diff_marks_widens():
     assert "No changes." in format_diff({"changes": []})
 
 
+def test_format_diff_names_what_stays_without_prune():
+    text = format_diff({"changes": [
+        {"logicalId": "ShopBot", "kind": "externalAgents", "action": "NOOP",
+         "note": "Removed from the project; kept because prune is off."},
+        {"logicalId": "Faq", "kind": "tables", "action": "NOOP"},
+    ]})
+    assert "No changes." in text and "deploy deletes them only with --prune" in text
+    assert "ShopBot" in text and "Faq" not in text
+    assert "--prune" not in format_diff({"changes": []})
+
+
 PURCHASE_PREVIEW = {
     "costBearing": True,
     "changes": [
@@ -610,6 +630,25 @@ def test_cli_deploy_uploads_missing_files_and_waits(project_dir, monkeypatch):
     assert "manifestHash" not in body and body["manifest"]["schemaVersion"] == 2
     assert apply.headers["Idempotency-Key"] == body["idempotencyKey"] == apply_key(body["manifest"], "prod", True)
     assert "Deployment dep_1 SUCCEEDED." in out.getvalue()
+
+
+@respx.mock
+def test_cli_deploy_prints_what_autessa_made_and_the_late_warnings(project_dir, monkeypatch):
+    monkeypatch.setenv("AUTESSA_DEPLOY_KEY_DEV", "dk")
+    _mock_deploy(preview={"changes": [], "warnings": ['External agent "AfterHoursAgent": Only recording.']})
+    respx.get(f"{BASE}/clients/deploy/deployments/dep_1").mock(return_value=httpx.Response(200, json={
+        "deploymentId": "dep_1", "status": "SUCCEEDED",
+        "changes": [
+            {"logicalId": "AfterHoursAgent", "kind": "externalAgents", "action": "CREATE", "outputs": {"firewallId": "fw_1"},
+             "warnings": ["Only recording.", "Nothing received yet."]},
+            {"logicalId": "LookupOrder", "kind": "tools", "action": "NOOP"},
+        ],
+    }))
+    out = io.StringIO()
+    assert run(["deploy", "--stage", "dev", "--dir", str(project_dir), "-y"], out=out, err=io.StringIO(), client_factory=_factory) == 0
+    assert out.getvalue().split("Deployment dep_1 SUCCEEDED.\n")[1] == (
+        "  AfterHoursAgent: firewallId fw_1\n  warning: AfterHoursAgent: Nothing received yet.\n"
+    )
 
 
 @respx.mock
@@ -1154,7 +1193,7 @@ def test_a_permission_left_as_it_is_is_not_an_access_change():
                         "after": "14 table policies, 1 assignee", "widens": False}},
     ], "driftedPermissions": [], "warnings": []}
     text = format_diff(preview, stage="dev")
-    assert "! access" not in text and "Staff" not in text
+    assert "! access" not in text and [line for line in text.splitlines() if "Staff" in line] == ["  - role Staff"]
     assert summary(preview)["access"] == 0
 
 

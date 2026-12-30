@@ -12,7 +12,7 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from typing import Any, Literal
 
-from autessa.core import AutessaError, PermissionDeniedError
+from autessa.core import AutessaError, PermissionDeniedError, RateLimitError
 
 from ._conversation import check_conversation_id
 from ._decision import fail_mode_applies
@@ -39,8 +39,10 @@ def is_signed_session_id(value: Any) -> bool:
 class _Sessions:
     """What the sync and async versions share: the ids in memory, signing here, and reading the server's answer."""
 
-    def __init__(self, secret: str | None, environment: Environment | None) -> None:
+    def __init__(self, secret: str | None, environment: Environment | None, timeout: float) -> None:
         self._secret = secret
+        #: The longest to wait for a new id, retries included.
+        self._timeout = timeout
         self._environment = environment
         self._kept: OrderedDict[_Key, _Kept] = OrderedDict()
         self._lock = threading.Lock()
@@ -92,6 +94,17 @@ class _Sessions:
             return session_id, time.time() + _MAX_AGE
 
     @staticmethod
+    def _still_works(kept: _Kept | None, now: float, err: AutessaError) -> bool:
+        """Whether the old id can be used: it hasn't ended, and there is no new one right now."""
+        return (
+            kept is not None and now < kept[1] and (fail_mode_applies(err) or isinstance(err, RateLimitError))
+        )
+
+    def _limits(self, timeout: float | None) -> dict[str, float]:
+        longest = self._timeout if timeout is None else timeout
+        return {"timeout": longest, "total_timeout": longest}
+
+    @staticmethod
     def _explain(err: PermissionDeniedError) -> PermissionDeniedError:
         if err.code.startswith("SESSION_"):
             return err
@@ -114,16 +127,20 @@ class FirewallSessions(_Sessions):
     """
 
     def __init__(
-        self, request: Callable[..., Any], secret: str | None = None, environment: Environment | None = None
+        self,
+        request: Callable[..., Any],
+        secret: str | None = None,
+        environment: Environment | None = None,
+        timeout: float = 30.0,
     ) -> None:
-        super().__init__(secret, environment)
+        super().__init__(secret, environment, timeout)
         self._request = request
 
-    def get(self, conversation_id: str, subject_id: str | None = None) -> str:
+    def get(self, conversation_id: str, subject_id: str | None = None, *, timeout: float | None = None) -> str:
         """The signed id for a conversation and the person in it.
 
         Send the same ``subject_id`` with every check of the conversation. An id that is already signed is returned
-        as it is.
+        as it is. ``timeout`` is the longest to wait for a new one; the firewall's own when left out.
         """
         if is_signed_session_id(conversation_id):
             return conversation_id
@@ -132,26 +149,28 @@ class FirewallSessions(_Sessions):
         if kept is not None and now < kept[1] - _RENEW_BEFORE:
             return kept[0]
         try:
-            return self._start(key)
+            return self._start(key, timeout)
         except AutessaError as err:
-            # Autessa can't be reached, and the old id still works.
-            if kept is not None and now < kept[1] and fail_mode_applies(err):
+            if kept is not None and self._still_works(kept, now, err):
                 return kept[0]
             raise
 
-    def renew(self, conversation_id: str, subject_id: str | None, used: str) -> str:
+    def renew(
+        self, conversation_id: str, subject_id: str | None, used: str, *, timeout: float | None = None
+    ) -> str:
         """A new id after ``SESSION_EXPIRED``. ``used`` is the id that was refused."""
         key = (conversation_id, subject_id or "")
         kept = self._find(key)
         # Another check may have renewed it already.
-        return kept[0] if kept is not None and kept[0] != used else self._start(key)
+        return kept[0] if kept is not None and kept[0] != used else self._start(key, timeout)
 
-    def _start(self, key: _Key) -> str:
+    def _start(self, key: _Key, timeout: float | None) -> str:
         conversation_id, subject_id = key
         kept = self._signed_here(conversation_id, subject_id)
         if kept is None:
             try:
-                kept = self._read(self._request("POST", _PATH, json=self._body(conversation_id, subject_id)))
+                body = self._body(conversation_id, subject_id)
+                kept = self._read(self._request("POST", _PATH, json=body, **self._limits(timeout)))
             except PermissionDeniedError as err:
                 raise self._explain(err) from err
         return self._keep(key, kept)
@@ -165,11 +184,12 @@ class AsyncFirewallSessions(_Sessions):
         request: Callable[..., Awaitable[Any]],
         secret: str | None = None,
         environment: Environment | None = None,
+        timeout: float = 30.0,
     ) -> None:
-        super().__init__(secret, environment)
+        super().__init__(secret, environment, timeout)
         self._request = request
 
-    async def get(self, conversation_id: str, subject_id: str | None = None) -> str:
+    async def get(self, conversation_id: str, subject_id: str | None = None, *, timeout: float | None = None) -> str:
         """The signed id for a conversation and the person in it. See :meth:`FirewallSessions.get`."""
         if is_signed_session_id(conversation_id):
             return conversation_id
@@ -178,24 +198,27 @@ class AsyncFirewallSessions(_Sessions):
         if kept is not None and now < kept[1] - _RENEW_BEFORE:
             return kept[0]
         try:
-            return await self._start(key)
+            return await self._start(key, timeout)
         except AutessaError as err:
-            if kept is not None and now < kept[1] and fail_mode_applies(err):
+            if kept is not None and self._still_works(kept, now, err):
                 return kept[0]
             raise
 
-    async def renew(self, conversation_id: str, subject_id: str | None, used: str) -> str:
+    async def renew(
+        self, conversation_id: str, subject_id: str | None, used: str, *, timeout: float | None = None
+    ) -> str:
         """A new id after ``SESSION_EXPIRED``. ``used`` is the id that was refused."""
         key = (conversation_id, subject_id or "")
         kept = self._find(key)
-        return kept[0] if kept is not None and kept[0] != used else await self._start(key)
+        return kept[0] if kept is not None and kept[0] != used else await self._start(key, timeout)
 
-    async def _start(self, key: _Key) -> str:
+    async def _start(self, key: _Key, timeout: float | None) -> str:
         conversation_id, subject_id = key
         kept = self._signed_here(conversation_id, subject_id)
         if kept is None:
             try:
-                kept = self._read(await self._request("POST", _PATH, json=self._body(conversation_id, subject_id)))
+                body = self._body(conversation_id, subject_id)
+                kept = self._read(await self._request("POST", _PATH, json=body, **self._limits(timeout)))
             except PermissionDeniedError as err:
                 raise self._explain(err) from err
         return self._keep(key, kept)

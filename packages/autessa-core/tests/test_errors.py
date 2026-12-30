@@ -67,9 +67,22 @@ def test_401_on_resource_paths_gets_key_hint(opts):
 
 
 @respx.mock
-def test_401_on_feature_path_names_the_developer_key(opts):
-    err = _raise(opts, 401, path="/clients/aaf/events", json={"errors": ["Invalid API Key"]})
-    assert "Developer keys (from Get a free API key)" in err.hint
+@pytest.mark.parametrize("message", ["Invalid API Key.", "Invalid or expired credential."])
+def test_a_wrong_key_is_to_be_checked_not_replaced(opts, message):
+    err = _raise(opts, 401, path="/clients/aaf/events", json={"errors": [message]})
+    assert err.hint.startswith("The key is wrong, or it was deleted. Use the whole key, <keyId>:<secret>. Set it")
+    err = _raise(opts, 401, path="/clients/deploy/apply", json={"errors": [message]})
+    assert err.hint.startswith("The key is wrong, or it was deleted. Use the whole key. Set it in")
+
+
+@respx.mock
+@pytest.mark.parametrize("status, body", [
+    (403, {"errors": ["This API key doesn't have AAF_CONFIG_MANAGE, which this API needs."]}),
+    (401, {"errors": ["API Key is disabled."]}),
+    (403, {"errorCode": "SESSION_SUBJECT_MISMATCH", "errorMessage": "This session belongs to another subjectId."}),
+])
+def test_no_key_hint_when_the_message_already_says_what_is_wrong(opts, status, body):
+    assert _raise(opts, status, path="/clients/aaf/inspect", json=body).hint is None
 
 
 @respx.mock
@@ -82,8 +95,8 @@ def test_401_on_an_uncovered_path_gets_the_generic_hint(opts):
 def test_server_hint_wins_on_403(opts):
     err = _raise(opts, 403, path="/clients/phone/numbers", json={"error": {"code": "FORBIDDEN", "message": "No.", "hint": "Ask an admin."}})
     assert err.hint == "Ask an admin."
-    err = _raise(opts, 403, path="/clients/phone/numbers/search", json={"errors": ["Needs PHONE_MANAGE"]})
-    assert "Phone numbers permission" in err.hint and "made by a company admin" in err.hint and err.message == "Needs PHONE_MANAGE"
+    err = _raise(opts, 403, path="/clients/phone/numbers/search", json={"errors": ["Not allowed"]})
+    assert "Phone numbers permission" in err.hint and "made by a company admin" in err.hint and err.message == "Not allowed"
 
 
 @respx.mock
@@ -94,6 +107,9 @@ def test_403_naming_one_item_says_the_key_may_use_the_feature_but_not_that_item(
                         "Ask whoever owns it to share it with you, or ask a company admin to give the key access in Settings > API keys.")
     err = _raise(opts, 403, path="/clients/agent-tools/drive_search/invoke", json={"errors": ["This key can't read this Drive"]})
     assert "isn't allowed to use this Drive" in err.hint
+    # A 401 is about the key itself, whatever the message names.
+    err = _raise(opts, 401, path="/clients/agent-tools/y/invoke", json={"errors": ["Not allowed for this tool"]})
+    assert err.hint.startswith("This key can't run agent tools")
     # Refused for the whole feature: still the which-key advice.
     err = _raise(opts, 403, path="/clients/agent-tools/x/invoke", json={"errors": ["This key can't call this API."]})
     assert err.hint.startswith("This key can't")

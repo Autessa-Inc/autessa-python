@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from autessa.cdk import FIREWALL_POLICY_SETTINGS, Agent, ConstructError, FirewallPolicy, Project, Tool, build, validate_manifest
+from autessa.cdk import Agent, ConstructError, Project, Tool, build, validate_manifest
+from autessa.cdk.firewall import FIREWALL_SETTINGS
 
 
 def _agent(frag, logical_id):
@@ -18,7 +19,7 @@ def test_short_form_fields():
     p = Project("short")
     lookup = Tool(p, "Lookup", source="tools/lookup.as")
     Agent(p, "Support", instructions="Help people.", model="small", tools=[lookup], memory=True,
-          firewall={"policy": {"mode": "ENFORCE"}})
+          firewall={"userInputs": {"promptInjection": "BLOCK"}})
     frag = p.to_fragment()
     a = _agent(frag, "Support")
     # The platform's own field names: agentInstructions and its model names.
@@ -26,8 +27,8 @@ def test_short_form_fields():
     assert a["agent"] == {"name": "Support", "agentInstructions": "Help people.", "model": "SMALL_INSTRUCTION_FOLLOWING", "memory": True,
                           "agentType": "SIMPLE", "tools": [{"toolId": "Lookup"}]}
     assert a["toolRefs"] == ["Lookup"]
-    assert a["firewallPolicyRef"] == "SupportFirewall"
-    assert frag["firewallPolicies"] == [{"logicalId": "SupportFirewall", "name": "SupportFirewall", "policy": {"mode": "ENFORCE"}}]
+    assert a["firewall"] == {"userInputs": {"promptInjection": "BLOCK"}}
+    assert "firewallPolicies" not in frag
 
 
 def test_passthrough_key_wins():
@@ -70,42 +71,10 @@ def test_short_form_is_never_flagged_by_the_offline_check(tmp_path):
     assert flagged == []
 
 
-def test_firewall_forms():
-    p = Project("fw")
-    guard = FirewallPolicy(p, "Guard", policy={"mode": "MONITOR"})
-    assert Agent(p, "ByConstruct", firewall=guard).to_manifest()["firewallPolicyRef"] == "Guard"
-    assert Agent(p, "ById", firewall="Guard").to_manifest()["firewallPolicyRef"] == "Guard"
-    Agent(p, "BareProps", firewall={"mode": "ENFORCE", "failMode": "CLOSED"})
-    Agent(p, "NamedProps", firewall={"name": "Strict", "policy": {"mode": "ENFORCE"}})
-    policies = {f["logicalId"]: f for f in p.to_fragment()["firewallPolicies"]}
-    assert policies["BarePropsFirewall"]["policy"] == {"mode": "ENFORCE", "failMode": "CLOSED"}
-    assert policies["NamedPropsFirewall"] == {"logicalId": "NamedPropsFirewall", "name": "Strict", "policy": {"mode": "ENFORCE"}}
-    assert Agent(p, "Again", firewall=guard).firewall is guard
-
-
-def test_unknown_firewall_setting_is_refused_at_build_not_at_deploy():
-    """A firewall setting Autessa does not know is refused at build, not at deploy."""
-    p = Project("x")
-    with pytest.raises(ConstructError, match=r'"blockPromptInjection" isn.t a firewall setting.*injectionThreshold'):
-        FirewallPolicy(p, "Bad", policy={"mode": "ENFORCE", "blockPromptInjection": True})
-    with pytest.raises(ConstructError, match="isn't a firewall setting"):
-        Agent(p, "D", firewall={"policy": {"mode": "MONITOR", "blockPromptInjection": True}})
-    with pytest.raises(ConstructError, match="isn't a firewall setting"):
-        Agent(p, "E", firewall={"mode": "MONITOR", "blockPromptInjection": True})
-    ok = FirewallPolicy(p, "Good", policy={
-        "mode": "ENFORCE",
-        "injectionThreshold": 0.7,
-        "rules": [{"id": "block-injection", "conditions": [{"field": "injection.score", "op": "gte", "value": 0.7}],
-                   "action": "BLOCK"}],
-    })
-    assert ok.policy["injectionThreshold"] == 0.7
-
-
 def test_every_firewall_setting_in_the_api_spec_is_known():
     spec = json.loads((Path(__file__).parents[3] / "openapi" / "autessa-openapi.json").read_text(encoding="utf-8"))
-    # Both hold ids that mean nothing in another company, so a deploy leaves them out.
-    settings = set(spec["components"]["schemas"]["FirewallPolicy"]["properties"]) - {"eventsTableId", "tools"}
-    assert set(FIREWALL_POLICY_SETTINGS) == settings
+    for name, settings in FIREWALL_SETTINGS.items():
+        assert set(settings["properties"]) == set(spec["components"]["schemas"][f"ManifestV2_{name}"]["properties"]), name
 
 
 def test_short_form_is_checked():
@@ -129,13 +98,14 @@ def test_short_form_builds_a_valid_manifest(tmp_path):
     (tmp_path / "tools" / "lookup.as").write_text("response.setResponse('{}');\n", encoding="utf-8")
     p = Project("valid")
     lookup = Tool(p, "Lookup", source="tools/lookup.as")
-    Agent(p, "Support", instructions="Help.", model="small", tools=[lookup], firewall={"mode": "ENFORCE"})
+    Agent(p, "Support", instructions="Help.", model="small", tools=[lookup],
+          firewall={"userInputs": {"promptInjection": "BLOCK"}})
     result = build(tmp_path, skip_build=True, fragment=p.to_fragment())
     validate_manifest(result.manifest)
     agent = result.manifest["resources"]["agents"][0]
     assert agent["agent"]["agentInstructions"] == "Help." and agent["agent"]["model"] == "SMALL_INSTRUCTION_FOLLOWING"
     assert agent["toolRefs"] == ["Lookup"]
-    assert result.manifest["firewallPolicies"][0]["agent"] == "Support"
+    assert agent["firewall"] == {"userInputs": {"promptInjection": "BLOCK"}}
 
 
 def test_a_tool_s_inputs_are_sent_as_autessa_arguments_too():

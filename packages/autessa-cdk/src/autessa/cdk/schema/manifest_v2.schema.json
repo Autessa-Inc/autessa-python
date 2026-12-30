@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://api.autessa.com/clients/deploy/schema",
   "title": "Autessa Manifest v2",
-  "description": "What `build` writes to .autessa/manifest.json and the deploy API applies. A superset of the marketplace bundle manifest: the same resource definitions, each with a stable logicalId (cross-references between resources use logicalIds), plus apps pushed from source, permissions, firewall settings, per-stage variables and content-hashed files.",
+  "description": "What `build` writes to .autessa/manifest.json and the deploy API applies. A superset of the marketplace bundle manifest: the same resource definitions, each with a stable logicalId (cross-references between resources use logicalIds), plus apps pushed from source, permissions, per-stage variables and content-hashed files.",
   "type": "object",
   "required": [
     "schemaVersion"
@@ -104,6 +104,19 @@
             "$ref": "#/$defs/ManifestV2_workQueue"
           }
         },
+        "externalAgents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ManifestV2_externalAgent"
+          }
+        },
+        "companyFirewallSettings": {
+          "type": "array",
+          "maxItems": 1,
+          "items": {
+            "$ref": "#/$defs/ManifestV2_companyFirewall"
+          }
+        },
         "content": {
           "type": "array",
           "items": {
@@ -196,13 +209,12 @@
     },
     "firewallPolicies": {
       "type": "array",
-      "items": {
-        "$ref": "#/$defs/ManifestV2_firewallPolicy"
-      }
+      "maxItems": 0,
+      "description": "Not supported any more: leave it out, and give each agent its own config, firewall on the agent's entry."
     },
     "variables": {
       "type": "object",
-      "description": "Placeholders resolved per stage: {{name}} anywhere in resources, apps, permissions, firewallPolicies or metadata.",
+      "description": "Placeholders resolved per stage: {{name}} anywhere in resources, apps, permissions or metadata.",
       "additionalProperties": {
         "$ref": "#/$defs/ManifestV2_variable"
       }
@@ -220,7 +232,857 @@
         {
           "$ref": "#/$defs/ManifestV2_resource"
         }
-      ]
+      ],
+      "properties": {
+        "firewall": {
+          "$ref": "#/$defs/ManifestV2_agentFirewall",
+          "description": "The agent's firewall config. Left out, the project doesn't manage it, so what is set in the tenant stays; taken out of a project that had it, it is deleted, and nothing is checked for this agent. It counts as soon as the deploy has saved it."
+        },
+        "agent": {
+          "type": "object",
+          "description": "The agent (name, description, agentInstructions, model, voiceConfig, tools).",
+          "properties": {
+            "tools": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "toolId": {
+                    "type": "string",
+                    "description": "The tool's logicalId."
+                  },
+                  "permission": {
+                    "type": "string",
+                    "description": "What this agent may do with the tool: ALLOWED (the default), VERIFY_FIRST, WAIT_FOR_APPROVAL or BLOCKED. With WAIT_FOR_APPROVAL a company admin approves the call, or the rest of the conversation, first. It counts as soon as the deploy has saved it, also when the agent's firewall is off. Left out, what is set in the tenant stays; taken out of a project that had it, the tool is allowed again."
+                  }
+                },
+                "additionalProperties": true
+              }
+            },
+            "voiceConfig": {
+              "$ref": "#/$defs/ManifestV2_voiceConfig"
+            }
+          },
+          "additionalProperties": true
+        }
+      }
+    },
+    "ManifestV2_agentFirewall": {
+      "type": "object",
+      "description": "An agent's whole firewall config. A setting that isn't here has its default, so taking one out puts it back. {} is a firewall with every default: it only records. In a project, toolId and mcpServerId are the logicalIds of the project's tools and MCP servers.",
+      "properties": {
+        "status": {
+          "enum": [
+            "ON",
+            "OFF"
+          ],
+          "description": "ON unless set. OFF keeps the settings and stops using them. What the agent may do with its tools still counts."
+        },
+        "ifACheckCantRun": {
+          "enum": [
+            "ALLOW",
+            "BLOCK_SENSITIVE_TOOLS",
+            "BLOCK"
+          ],
+          "description": "When a check is down or too slow: carry on (ALLOW, the default), stop only tools marked as returning sensitive data, or stop the step."
+        },
+        "blockedResponseText": {
+          "type": "string",
+          "description": "What the person sees when their message, or an external agent's reply, is blocked. \"Sorry, I can't help with that.\" unless set.",
+          "maxLength": 500
+        },
+        "agentResponseChecks": {
+          "type": "object",
+          "description": "What an external agent says. An Autessa agent has response checks of its own in its settings, so this isn't used for one.",
+          "properties": {
+            "secrets": {
+              "enum": [
+                "OFF",
+                "MONITOR",
+                "REDACT",
+                "BLOCK"
+              ],
+              "description": "API keys, tokens, passwords and private keys. MONITOR unless set."
+            },
+            "sensitiveData": {
+              "type": "object",
+              "description": "Each kind on its own. MONITOR unless set, and OFF for email, phone and ipAddress.",
+              "properties": {
+                "creditCard": {
+                  "enum": [
+                    "OFF",
+                    "MONITOR",
+                    "REDACT",
+                    "BLOCK"
+                  ]
+                },
+                "ssn": {
+                  "enum": [
+                    "OFF",
+                    "MONITOR",
+                    "REDACT",
+                    "BLOCK"
+                  ]
+                },
+                "bankAccount": {
+                  "enum": [
+                    "OFF",
+                    "MONITOR",
+                    "REDACT",
+                    "BLOCK"
+                  ]
+                },
+                "iban": {
+                  "enum": [
+                    "OFF",
+                    "MONITOR",
+                    "REDACT",
+                    "BLOCK"
+                  ]
+                },
+                "driversLicense": {
+                  "enum": [
+                    "OFF",
+                    "MONITOR",
+                    "REDACT",
+                    "BLOCK"
+                  ]
+                },
+                "email": {
+                  "enum": [
+                    "OFF",
+                    "MONITOR",
+                    "REDACT",
+                    "BLOCK"
+                  ]
+                },
+                "phone": {
+                  "enum": [
+                    "OFF",
+                    "MONITOR",
+                    "REDACT",
+                    "BLOCK"
+                  ]
+                },
+                "ipAddress": {
+                  "enum": [
+                    "OFF",
+                    "MONITOR",
+                    "REDACT",
+                    "BLOCK"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            },
+            "toolLeak": {
+              "enum": [
+                "OFF",
+                "MONITOR",
+                "REDACT",
+                "BLOCK"
+              ],
+              "description": "The names of the agent's tools. MONITOR unless set."
+            },
+            "policy": {
+              "type": "object",
+              "description": "Your own rules for replies. A separate AI model reviews each reply against them, which costs extra.",
+              "properties": {
+                "rules": {
+                  "type": "array",
+                  "maxItems": 50,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "rule": {
+                        "type": "string",
+                        "description": "A rule in a plain sentence, such as \"Never give medical advice\".",
+                        "maxLength": 500
+                      },
+                      "action": {
+                        "enum": [
+                          "OFF",
+                          "MONITOR",
+                          "BLOCK"
+                        ],
+                        "description": "MONITOR unless set."
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        },
+        "userInputs": {
+          "type": "object",
+          "description": "What the person sends.",
+          "properties": {
+            "promptInjection": {
+              "enum": [
+                "OFF",
+                "MONITOR",
+                "VERIFY_FIRST",
+                "WAIT_FOR_APPROVAL",
+                "BLOCK"
+              ],
+              "description": "Attempts to give the agent hidden or new instructions. MONITOR unless set."
+            },
+            "pressureTactics": {
+              "enum": [
+                "OFF",
+                "MONITOR",
+                "VERIFY_FIRST",
+                "WAIT_FOR_APPROVAL",
+                "BLOCK"
+              ],
+              "description": "Someone pressuring or manipulating the agent. OFF unless set. Costs extra."
+            },
+            "syntheticVoice": {
+              "enum": [
+                "OFF",
+                "MONITOR",
+                "VERIFY_FIRST",
+                "WAIT_FOR_APPROVAL",
+                "BLOCK"
+              ],
+              "description": "A computer-made voice, on calls. OFF unless set. Costs extra."
+            },
+            "callerId": {
+              "enum": [
+                "OFF",
+                "MONITOR",
+                "VERIFY_FIRST",
+                "WAIT_FOR_APPROVAL",
+                "BLOCK"
+              ],
+              "description": "A suspicious caller ID, on calls. OFF unless set. Costs extra."
+            },
+            "unusualBehavior": {
+              "enum": [
+                "OFF",
+                "MONITOR",
+                "VERIFY_FIRST",
+                "WAIT_FOR_APPROVAL",
+                "BLOCK"
+              ],
+              "description": "A person acting differently from what they've done before. OFF unless set. Costs extra."
+            }
+          },
+          "additionalProperties": false
+        },
+        "tools": {
+          "type": "object",
+          "description": "Tools that have no settings of their own in Autessa: every tool of an external agent, and the MCP tools an Autessa agent gets straight from a server.",
+          "properties": {
+            "defaults": {
+              "type": "object",
+              "description": "For every tool that isn't in the list, and for what a listed tool doesn't set.",
+              "properties": {
+                "returnsSensitiveData": {
+                  "enum": [
+                    "YES",
+                    "NO",
+                    "UNKNOWN"
+                  ],
+                  "description": "Whether the tool returns sensitive data. Record limits, BLOCK_SENSITIVE_TOOLS and afterReadingSensitiveData go by it. UNKNOWN unless set."
+                },
+                "permission": {
+                  "enum": [
+                    "ALLOWED",
+                    "VERIFY_FIRST",
+                    "WAIT_FOR_APPROVAL",
+                    "BLOCKED"
+                  ],
+                  "description": "What the agent may do with the tool. ALLOWED unless set."
+                },
+                "verification": {
+                  "type": "object",
+                  "description": "The tool's own ways to verify, when it asks. The person has to pass one.",
+                  "properties": {
+                    "methods": {
+                      "type": "array",
+                      "maxItems": 4,
+                      "items": {
+                        "enum": [
+                          "AUTHENTICATOR_CODE",
+                          "APPROVE_ON_PHONE",
+                          "WORD_OF_THE_DAY",
+                          "PASSPHRASE"
+                        ]
+                      }
+                    },
+                    "verifiedForMinutes": {
+                      "type": [
+                        "integer",
+                        "string"
+                      ],
+                      "description": "How long verifying lasts for this tool.",
+                      "minimum": 1,
+                      "maximum": 1440
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "toolCallChecks": {
+                  "type": "object",
+                  "description": "What is looked for each time the tool is called. MONITOR only records, and is the default, except for email, phone and ipAddress, which are OFF.",
+                  "properties": {
+                    "promptInjectionInResults": {
+                      "enum": [
+                        "OFF",
+                        "MONITOR",
+                        "VERIFY_FIRST",
+                        "WAIT_FOR_APPROVAL",
+                        "BLOCK"
+                      ],
+                      "description": "Hidden instructions in what the tool returns. After VERIFY_FIRST or WAIT_FOR_APPROVAL finds something, the next tool waits."
+                    },
+                    "secretsInToolCalls": {
+                      "enum": [
+                        "OFF",
+                        "MONITOR",
+                        "REDACT",
+                        "VERIFY_FIRST",
+                        "WAIT_FOR_APPROVAL",
+                        "BLOCK"
+                      ],
+                      "description": "An API key, token, password or private key in a call to the tool. REDACT runs the call without it. VERIFY_FIRST and WAIT_FOR_APPROVAL hold that call itself."
+                    },
+                    "sensitiveDataInToolCalls": {
+                      "type": "object",
+                      "description": "Personal data in a call to the tool, each kind on its own.",
+                      "properties": {
+                        "creditCard": {
+                          "enum": [
+                            "OFF",
+                            "MONITOR",
+                            "REDACT",
+                            "VERIFY_FIRST",
+                            "WAIT_FOR_APPROVAL",
+                            "BLOCK"
+                          ]
+                        },
+                        "ssn": {
+                          "enum": [
+                            "OFF",
+                            "MONITOR",
+                            "REDACT",
+                            "VERIFY_FIRST",
+                            "WAIT_FOR_APPROVAL",
+                            "BLOCK"
+                          ]
+                        },
+                        "bankAccount": {
+                          "enum": [
+                            "OFF",
+                            "MONITOR",
+                            "REDACT",
+                            "VERIFY_FIRST",
+                            "WAIT_FOR_APPROVAL",
+                            "BLOCK"
+                          ]
+                        },
+                        "iban": {
+                          "enum": [
+                            "OFF",
+                            "MONITOR",
+                            "REDACT",
+                            "VERIFY_FIRST",
+                            "WAIT_FOR_APPROVAL",
+                            "BLOCK"
+                          ]
+                        },
+                        "driversLicense": {
+                          "enum": [
+                            "OFF",
+                            "MONITOR",
+                            "REDACT",
+                            "VERIFY_FIRST",
+                            "WAIT_FOR_APPROVAL",
+                            "BLOCK"
+                          ]
+                        },
+                        "email": {
+                          "enum": [
+                            "OFF",
+                            "MONITOR",
+                            "REDACT",
+                            "VERIFY_FIRST",
+                            "WAIT_FOR_APPROVAL",
+                            "BLOCK"
+                          ]
+                        },
+                        "phone": {
+                          "enum": [
+                            "OFF",
+                            "MONITOR",
+                            "REDACT",
+                            "VERIFY_FIRST",
+                            "WAIT_FOR_APPROVAL",
+                            "BLOCK"
+                          ]
+                        },
+                        "ipAddress": {
+                          "enum": [
+                            "OFF",
+                            "MONITOR",
+                            "REDACT",
+                            "VERIFY_FIRST",
+                            "WAIT_FOR_APPROVAL",
+                            "BLOCK"
+                          ]
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "descriptionChecks": {
+                  "type": "object",
+                  "description": "What is looked for in what the tool says about itself. OFF unless set. Each time costs extra. With BLOCK the agent never gets the tool.",
+                  "properties": {
+                    "promptInjection": {
+                      "enum": [
+                        "OFF",
+                        "MONITOR",
+                        "BLOCK"
+                      ],
+                      "description": "Hidden text, or instructions to the AI, in the tool's name, description or inputs."
+                    },
+                    "tooMuchAccess": {
+                      "enum": [
+                        "OFF",
+                        "MONITOR",
+                        "BLOCK"
+                      ],
+                      "description": "A tool that asks for more than its description says it needs."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "additionalProperties": false
+            },
+            "list": {
+              "type": "array",
+              "maxItems": 500,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "returnsSensitiveData": {
+                    "enum": [
+                      "YES",
+                      "NO",
+                      "UNKNOWN"
+                    ],
+                    "description": "Whether the tool returns sensitive data. Record limits, BLOCK_SENSITIVE_TOOLS and afterReadingSensitiveData go by it. As in defaults unless set."
+                  },
+                  "permission": {
+                    "enum": [
+                      "ALLOWED",
+                      "VERIFY_FIRST",
+                      "WAIT_FOR_APPROVAL",
+                      "BLOCKED"
+                    ],
+                    "description": "What the agent may do with the tool. As in defaults unless set."
+                  },
+                  "verification": {
+                    "type": "object",
+                    "description": "The tool's own ways to verify, when it asks. The person has to pass one.",
+                    "properties": {
+                      "methods": {
+                        "type": "array",
+                        "maxItems": 4,
+                        "items": {
+                          "enum": [
+                            "AUTHENTICATOR_CODE",
+                            "APPROVE_ON_PHONE",
+                            "WORD_OF_THE_DAY",
+                            "PASSPHRASE"
+                          ]
+                        }
+                      },
+                      "verifiedForMinutes": {
+                        "type": [
+                          "integer",
+                          "string"
+                        ],
+                        "description": "How long verifying lasts for this tool.",
+                        "minimum": 1,
+                        "maximum": 1440
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "toolCallChecks": {
+                    "type": "object",
+                    "description": "What is looked for each time the tool is called. MONITOR only records, and is the default, except for email, phone and ipAddress, which are OFF.",
+                    "properties": {
+                      "promptInjectionInResults": {
+                        "enum": [
+                          "OFF",
+                          "MONITOR",
+                          "VERIFY_FIRST",
+                          "WAIT_FOR_APPROVAL",
+                          "BLOCK"
+                        ],
+                        "description": "Hidden instructions in what the tool returns. After VERIFY_FIRST or WAIT_FOR_APPROVAL finds something, the next tool waits."
+                      },
+                      "secretsInToolCalls": {
+                        "enum": [
+                          "OFF",
+                          "MONITOR",
+                          "REDACT",
+                          "VERIFY_FIRST",
+                          "WAIT_FOR_APPROVAL",
+                          "BLOCK"
+                        ],
+                        "description": "An API key, token, password or private key in a call to the tool. REDACT runs the call without it. VERIFY_FIRST and WAIT_FOR_APPROVAL hold that call itself."
+                      },
+                      "sensitiveDataInToolCalls": {
+                        "type": "object",
+                        "description": "Personal data in a call to the tool, each kind on its own.",
+                        "properties": {
+                          "creditCard": {
+                            "enum": [
+                              "OFF",
+                              "MONITOR",
+                              "REDACT",
+                              "VERIFY_FIRST",
+                              "WAIT_FOR_APPROVAL",
+                              "BLOCK"
+                            ]
+                          },
+                          "ssn": {
+                            "enum": [
+                              "OFF",
+                              "MONITOR",
+                              "REDACT",
+                              "VERIFY_FIRST",
+                              "WAIT_FOR_APPROVAL",
+                              "BLOCK"
+                            ]
+                          },
+                          "bankAccount": {
+                            "enum": [
+                              "OFF",
+                              "MONITOR",
+                              "REDACT",
+                              "VERIFY_FIRST",
+                              "WAIT_FOR_APPROVAL",
+                              "BLOCK"
+                            ]
+                          },
+                          "iban": {
+                            "enum": [
+                              "OFF",
+                              "MONITOR",
+                              "REDACT",
+                              "VERIFY_FIRST",
+                              "WAIT_FOR_APPROVAL",
+                              "BLOCK"
+                            ]
+                          },
+                          "driversLicense": {
+                            "enum": [
+                              "OFF",
+                              "MONITOR",
+                              "REDACT",
+                              "VERIFY_FIRST",
+                              "WAIT_FOR_APPROVAL",
+                              "BLOCK"
+                            ]
+                          },
+                          "email": {
+                            "enum": [
+                              "OFF",
+                              "MONITOR",
+                              "REDACT",
+                              "VERIFY_FIRST",
+                              "WAIT_FOR_APPROVAL",
+                              "BLOCK"
+                            ]
+                          },
+                          "phone": {
+                            "enum": [
+                              "OFF",
+                              "MONITOR",
+                              "REDACT",
+                              "VERIFY_FIRST",
+                              "WAIT_FOR_APPROVAL",
+                              "BLOCK"
+                            ]
+                          },
+                          "ipAddress": {
+                            "enum": [
+                              "OFF",
+                              "MONITOR",
+                              "REDACT",
+                              "VERIFY_FIRST",
+                              "WAIT_FOR_APPROVAL",
+                              "BLOCK"
+                            ]
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "descriptionChecks": {
+                    "type": "object",
+                    "description": "What is looked for in what the tool says about itself. OFF unless set. Each time costs extra. With BLOCK the agent never gets the tool.",
+                    "properties": {
+                      "promptInjection": {
+                        "enum": [
+                          "OFF",
+                          "MONITOR",
+                          "BLOCK"
+                        ],
+                        "description": "Hidden text, or instructions to the AI, in the tool's name, description or inputs."
+                      },
+                      "tooMuchAccess": {
+                        "enum": [
+                          "OFF",
+                          "MONITOR",
+                          "BLOCK"
+                        ],
+                        "description": "A tool that asks for more than its description says it needs."
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "tool": {
+                    "type": "string",
+                    "description": "The tool's name, in the app or on the MCP server.",
+                    "maxLength": 200
+                  },
+                  "mcpServerId": {
+                    "type": "string",
+                    "description": "An Autessa agent: the logicalId of the project's MCP server. Always needed there.",
+                    "maxLength": 100
+                  },
+                  "mcpServer": {
+                    "type": "string",
+                    "description": "An external agent: the server's name in the app, if the app uses several.",
+                    "maxLength": 200
+                  },
+                  "recordPath": {
+                    "type": "string",
+                    "description": "Where the records are in the result, such as results or data.customers. Counted automatically unless set.",
+                    "maxLength": 200
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "sensitiveRecordLimits": {
+              "type": "array",
+              "description": "How many sensitive records the agent may access. No limits unless some are here.",
+              "maxItems": 100,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "toolId": {
+                    "type": "string",
+                    "description": "An Autessa agent: the logicalId of one of the project's tools. The limit is only for that tool.",
+                    "maxLength": 100
+                  },
+                  "tool": {
+                    "type": "string",
+                    "description": "The name of a tool with no settings of its own in Autessa. The limit is only for that tool.",
+                    "maxLength": 200
+                  },
+                  "mcpServerId": {
+                    "type": "string",
+                    "description": "With tool, on an Autessa agent: as in tools.list.",
+                    "maxLength": 100
+                  },
+                  "mcpServer": {
+                    "type": "string",
+                    "description": "With tool, on an external agent: as in tools.list.",
+                    "maxLength": 200
+                  },
+                  "max": {
+                    "type": [
+                      "integer",
+                      "string"
+                    ],
+                    "minimum": 0,
+                    "maximum": 1000000
+                  },
+                  "scope": {
+                    "enum": [
+                      "PERSON",
+                      "CONVERSATION",
+                      "AGENT"
+                    ],
+                    "description": "Who the count is for. AGENT is everyone together."
+                  },
+                  "window": {
+                    "enum": [
+                      "HOUR",
+                      "DAY"
+                    ],
+                    "description": "The time it covers. Not with CONVERSATION."
+                  },
+                  "action": {
+                    "enum": [
+                      "MONITOR",
+                      "VERIFY_FIRST",
+                      "WAIT_FOR_APPROVAL",
+                      "BLOCK"
+                    ],
+                    "description": "What happens to a result that goes over. BLOCK unless set."
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "destinations": {
+          "type": "object",
+          "description": "Where tools can send data.",
+          "properties": {
+            "websites": {
+              "type": "object",
+              "properties": {
+                "allow": {
+                  "enum": [
+                    "ANY",
+                    "ONLY_LISTED",
+                    "ALL_EXCEPT_LISTED"
+                  ],
+                  "description": "ANY unless set: no limit. ONLY_LISTED allows nothing else, so with an empty list nothing at all. ALL_EXCEPT_LISTED allows everything else."
+                },
+                "list": {
+                  "type": "array",
+                  "description": "Websites by name, such as example.com. Subdomains are included.",
+                  "maxItems": 500,
+                  "items": {
+                    "type": "string",
+                    "maxLength": 253
+                  }
+                },
+                "ifNotAllowed": {
+                  "enum": [
+                    "MONITOR",
+                    "VERIFY_FIRST",
+                    "WAIT_FOR_APPROVAL",
+                    "BLOCK"
+                  ],
+                  "description": "A website that isn't allowed. WAIT_FOR_APPROVAL unless set, and BLOCK for an external agent."
+                }
+              },
+              "additionalProperties": false
+            },
+            "email": {
+              "type": "object",
+              "properties": {
+                "allow": {
+                  "enum": [
+                    "ANY",
+                    "ONLY_LISTED",
+                    "ALL_EXCEPT_LISTED"
+                  ],
+                  "description": "As for websites."
+                },
+                "list": {
+                  "type": "array",
+                  "description": "Whom an email can go to: one address, such as ana@example.com, or *@example.com for everyone at that domain and its subdomains.",
+                  "maxItems": 500,
+                  "items": {
+                    "type": "string",
+                    "maxLength": 320
+                  }
+                },
+                "ifNotAllowed": {
+                  "enum": [
+                    "MONITOR",
+                    "VERIFY_FIRST",
+                    "WAIT_FOR_APPROVAL",
+                    "BLOCK"
+                  ],
+                  "description": "An address that isn't allowed. As for websites."
+                }
+              },
+              "additionalProperties": false
+            },
+            "afterReadingSensitiveData": {
+              "enum": [
+                "OFF",
+                "MONITOR",
+                "VERIFY_FIRST",
+                "WAIT_FOR_APPROVAL",
+                "BLOCK"
+              ],
+              "description": "When data is sent out later in a conversation that has read sensitive data. MONITOR unless set."
+            }
+          },
+          "additionalProperties": false
+        },
+        "aiJudge": {
+          "type": "object",
+          "description": "A second opinion on what a check caught, before anything happens. Costs extra each time.",
+          "properties": {
+            "status": {
+              "enum": [
+                "ON",
+                "OFF"
+              ],
+              "description": "OFF unless set."
+            },
+            "checks": {
+              "type": "array",
+              "description": "All four unless set.",
+              "maxItems": 4,
+              "items": {
+                "enum": [
+                  "promptInjection",
+                  "promptInjectionInResults",
+                  "promptInjectionInDescription",
+                  "pressureTactics"
+                ]
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "verification": {
+          "type": "object",
+          "description": "How people prove who they are, when something says VERIFY_FIRST. The ways are the company's: see companyFirewallSettings.",
+          "properties": {
+            "skipMethods": {
+              "type": "array",
+              "description": "The company's ways to verify that this agent doesn't use, such as WORD_OF_THE_DAY for an agent that customers talk to. None unless set. APPROVE_ON_PHONE is never used for an external agent.",
+              "maxItems": 4,
+              "items": {
+                "enum": [
+                  "AUTHENTICATOR_CODE",
+                  "APPROVE_ON_PHONE",
+                  "WORD_OF_THE_DAY",
+                  "PASSPHRASE"
+                ]
+              }
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
     },
     "ManifestV2_alarm": {
       "type": "object",
@@ -608,6 +1470,93 @@
       },
       "additionalProperties": false
     },
+    "ManifestV2_authGate": {
+      "type": "object",
+      "description": "Verify before use: the person proves who they are before an agent runs the tool. It counts as soon as the deploy has saved it, for every agent that uses the tool. Left out, what is set in the tenant stays; taken out of a project that had it, it is turned off.",
+      "properties": {
+        "status": {
+          "enum": [
+            "ON",
+            "OFF"
+          ],
+          "description": "Turns it on. OFF unless set."
+        },
+        "methods": {
+          "type": "array",
+          "description": "All of them must be passed. Left out: the company's, in companyFirewallSettings, except those that the agent skips, and one is enough. APP_RECORD is for callers who aren't in the company.",
+          "maxItems": 5,
+          "items": {
+            "enum": [
+              "AUTHENTICATOR_CODE",
+              "APPROVE_ON_PHONE",
+              "WORD_OF_THE_DAY",
+              "PASSPHRASE",
+              "APP_RECORD"
+            ]
+          }
+        },
+        "passphrase": {
+          "type": "string",
+          "description": "With PASSPHRASE: the name of a passphrase in the tenant, never the phrase itself.",
+          "maxLength": 100
+        },
+        "verifiedForMinutes": {
+          "type": [
+            "integer",
+            "string"
+          ],
+          "description": "How long verifying lasts for this tool. Left out: as long as the company says.",
+          "minimum": 1,
+          "maximum": 1440
+        },
+        "verifierToolId": {
+          "type": "string",
+          "description": "With APP_RECORD: the logicalId of the tool that checks what the caller keys in.",
+          "maxLength": 100
+        },
+        "verifyFields": {
+          "type": "array",
+          "description": "With APP_RECORD: what the caller keys in.",
+          "maxItems": 4,
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "maxLength": 64
+              },
+              "prompt": {
+                "type": "string",
+                "maxLength": 1000
+              },
+              "minDigits": {
+                "type": [
+                  "integer",
+                  "string"
+                ],
+                "minimum": 1,
+                "maximum": 32
+              },
+              "maxDigits": {
+                "type": [
+                  "integer",
+                  "string"
+                ],
+                "minimum": 1,
+                "maximum": 32
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "subjectArg": {
+          "type": "string",
+          "description": "With APP_RECORD: the argument of this tool that is always filled with the verified person's ID.",
+          "maxLength": 200
+        }
+      },
+      "additionalProperties": false
+    },
     "ManifestV2_bucketFeed": {
       "type": "object",
       "required": [
@@ -734,6 +1683,138 @@
       },
       "additionalProperties": false
     },
+    "ManifestV2_companyFirewall": {
+      "type": "object",
+      "required": [
+        "logicalId"
+      ],
+      "description": "The company's Company Firewall Settings. At most one entry. Taken out of the project, a deploy with prune puts every setting back to its default, unless the company had them before the project did.",
+      "properties": {
+        "logicalId": {
+          "$ref": "#/$defs/ManifestV2_logicalId"
+        },
+        "settings": {
+          "$ref": "#/$defs/ManifestV2_companyFirewallSettings"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ManifestV2_companyFirewallSettings": {
+      "type": "object",
+      "description": "The company's Company Firewall Settings, for every agent in it. A setting that isn't here has its default. Passphrases themselves never go in a project, only the name of one. Needs a company admin.",
+      "properties": {
+        "wordOfTheDay": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "enum": [
+                "ON",
+                "OFF"
+              ],
+              "description": "OFF unless set."
+            },
+            "visibleTo": {
+              "type": "array",
+              "description": "Company roles that can see the word. Only admins unless set.",
+              "maxItems": 50,
+              "items": {
+                "type": "string",
+                "maxLength": 100
+              }
+            },
+            "timeZone": {
+              "type": "string",
+              "description": "When the word changes, such as America/New_York. UTC unless set.",
+              "maxLength": 64
+            },
+            "dailyReminder": {
+              "enum": [
+                "ON",
+                "OFF"
+              ],
+              "description": "A notification at 8:00 that today's word is ready. OFF unless set."
+            },
+            "duressWord": {
+              "type": "object",
+              "description": "A second daily word, for someone who is forced to verify.",
+              "properties": {
+                "status": {
+                  "enum": [
+                    "ON",
+                    "OFF"
+                  ],
+                  "description": "OFF unless set."
+                },
+                "alsoAlert": {
+                  "type": "array",
+                  "description": "Who to alert besides admins: emails of company members.",
+                  "maxItems": 20,
+                  "items": {
+                    "type": "string",
+                    "maxLength": 254
+                  }
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        },
+        "methods": {
+          "type": "array",
+          "description": "The ways to verify, in order: a person is asked for the first one that works for them. AUTHENTICATOR_CODE, APPROVE_ON_PHONE and WORD_OF_THE_DAY unless set. With an empty list nobody can verify.",
+          "maxItems": 4,
+          "items": {
+            "enum": [
+              "AUTHENTICATOR_CODE",
+              "APPROVE_ON_PHONE",
+              "WORD_OF_THE_DAY",
+              "PASSPHRASE"
+            ]
+          }
+        },
+        "passphrase": {
+          "type": "string",
+          "description": "With PASSPHRASE: the passphrase's name in the company, never the phrase itself.",
+          "maxLength": 100
+        },
+        "verifiedForMinutes": {
+          "type": [
+            "integer",
+            "string"
+          ],
+          "description": "How long verifying lasts. 30 unless set.",
+          "minimum": 1,
+          "maximum": 1440
+        },
+        "maxAttempts": {
+          "type": [
+            "integer",
+            "string"
+          ],
+          "description": "Wrong answers before a person is locked out of an agent. 3 unless set.",
+          "minimum": 1,
+          "maximum": 10
+        },
+        "lockoutMinutes": {
+          "type": [
+            "integer",
+            "string"
+          ],
+          "description": "How long a lockout lasts. 15 unless set.",
+          "minimum": 1,
+          "maximum": 1440
+        },
+        "lockoutEnds": {
+          "enum": [
+            "AFTER_TIME",
+            "ADMIN_UNLOCKS"
+          ],
+          "description": "AFTER_TIME: after lockoutMinutes. ADMIN_UNLOCKS: only when a company admin unlocks the person; admins are notified at once. AFTER_TIME unless set."
+        }
+      },
+      "additionalProperties": false
+    },
     "ManifestV2_content": {
       "type": "object",
       "required": [
@@ -802,6 +1883,60 @@
       ],
       "description": "What a release does to an existing row's column. OFFER (default): the tenant accepts, declines or merges each new version. UPDATE_UNLESS_EDITED: follows the project until the tenant edits it. REPLACE: always the project's. ADD: only set when the row is added."
     },
+    "ManifestV2_disclosure": {
+      "type": "object",
+      "description": "Sensitive records: whether the tool returns sensitive data, and how its records are counted. Saved like authGate.",
+      "properties": {
+        "returnsSensitiveData": {
+          "enum": [
+            "YES",
+            "NO",
+            "UNKNOWN"
+          ],
+          "description": "With YES, the limits of an agent's firewall count what the tool returns, and its destinations.afterReadingSensitiveData says what may be sent out after it. UNKNOWN unless set."
+        },
+        "countBy": {
+          "enum": [
+            "CALL",
+            "RESULT_ITEMS",
+            "DISTINCT_VALUES"
+          ],
+          "description": "Each call, each item at recordPath, or each different value at recordPath. Left out, the longest list in the result counts, or the rows of a table."
+        },
+        "recordPath": {
+          "type": "string",
+          "description": "Where the records are in the result, such as results or results[].employeeId.",
+          "maxLength": 200
+        },
+        "label": {
+          "type": "string",
+          "description": "What the records are called.",
+          "maxLength": 80
+        }
+      },
+      "additionalProperties": false
+    },
+    "ManifestV2_externalAgent": {
+      "type": "object",
+      "required": [
+        "logicalId"
+      ],
+      "description": "An agent that runs in your own app. Autessa makes its firewallId the first time it is deployed, and it stays the same after that, also under another name. Use {{ref:<logicalId>}} for it in a tool, in an app's files, and in a phone number's routing.externalAgent.firewallId; the app sends it with every check. Taken out of the project, a deploy with prune deletes it: checks with its firewallId are refused, and calls to phone numbers connected to it come through unchecked.",
+      "properties": {
+        "logicalId": {
+          "$ref": "#/$defs/ManifestV2_logicalId"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Its name in Autessa. The logicalId unless set. An Autessa agent of the company can't have the same one."
+        },
+        "firewall": {
+          "$ref": "#/$defs/ManifestV2_agentFirewall"
+        }
+      },
+      "additionalProperties": false
+    },
     "ManifestV2_fileRef": {
       "type": "object",
       "required": [
@@ -818,27 +1953,6 @@
         "size": {
           "type": "integer",
           "minimum": 0
-        }
-      },
-      "additionalProperties": false
-    },
-    "ManifestV2_firewallPolicy": {
-      "type": "object",
-      "required": [
-        "agent",
-        "setting"
-      ],
-      "properties": {
-        "logicalId": {
-          "$ref": "#/$defs/ManifestV2_logicalId"
-        },
-        "agent": {
-          "$ref": "#/$defs/ManifestV2_logicalId"
-        },
-        "setting": {
-          "type": "object",
-          "description": "The agent's AI Application Firewall setting: agentSetting (OFF|COMPANY|CUSTOM), mode (OFF|MONITOR|ENFORCE), failMode (OPEN|CLOSED), sections and rules.",
-          "additionalProperties": true
         }
       },
       "additionalProperties": false
@@ -937,7 +2051,19 @@
         {
           "$ref": "#/$defs/ManifestV2_resource"
         }
-      ]
+      ],
+      "properties": {
+        "manager": {
+          "type": "object",
+          "description": "The Multi-Agent (name, description, instructions, model, voiceConfig, agents).",
+          "properties": {
+            "voiceConfig": {
+              "$ref": "#/$defs/ManifestV2_voiceConfig"
+            }
+          },
+          "additionalProperties": true
+        }
+      }
     },
     "ManifestV2_metric": {
       "type": "object",
@@ -1113,7 +2239,7 @@
             },
             "externalAgent": {
               "type": "object",
-              "description": "ExternalAgentRouting {url, mode, authSecretName | authSecretRef, voice, greeting, firewall, redactAfterCall}.",
+              "description": "ExternalAgentRouting {url, mode, authSecretName | authSecretRef, voice, greeting, firewallId, redactAfterCall}. firewallId is the external agent whose firewall config checks the calls: {{ref:<logicalId>}} for one of the project, or the firewallId of another one in the company. Left out, none does.",
               "additionalProperties": true
             }
           },
@@ -1463,6 +2589,17 @@
         "tool": {
           "type": "object",
           "description": "The tool (name, description, toolConfig {toolType, config}, arguments). Omit toolConfig.config.script when source is given.",
+          "properties": {
+            "authGate": {
+              "$ref": "#/$defs/ManifestV2_authGate"
+            },
+            "disclosure": {
+              "$ref": "#/$defs/ManifestV2_disclosure"
+            },
+            "toolCallChecks": {
+              "$ref": "#/$defs/ManifestV2_toolCallChecks"
+            }
+          },
           "additionalProperties": true
         },
         "source": {
@@ -1488,6 +2625,121 @@
           }
         }
       }
+    },
+    "ManifestV2_toolCallChecks": {
+      "type": "object",
+      "description": "What the firewall looks for each time the tool is called, for every agent that uses it and whose firewall is on. Saved like authGate.",
+      "properties": {
+        "promptInjectionInResults": {
+          "enum": [
+            "OFF",
+            "MONITOR",
+            "VERIFY_FIRST",
+            "WAIT_FOR_APPROVAL",
+            "BLOCK"
+          ],
+          "description": "Hidden instructions in what the tool returns. After VERIFY_FIRST or WAIT_FOR_APPROVAL finds something, the next tool waits. MONITOR unless set."
+        },
+        "secretsInToolCalls": {
+          "enum": [
+            "OFF",
+            "MONITOR",
+            "REDACT",
+            "VERIFY_FIRST",
+            "WAIT_FOR_APPROVAL",
+            "BLOCK"
+          ],
+          "description": "An API key, token, password or private key in a call to the tool. REDACT runs the call without it. VERIFY_FIRST and WAIT_FOR_APPROVAL hold that call itself. MONITOR unless set."
+        },
+        "sensitiveDataInToolCalls": {
+          "type": "object",
+          "description": "Personal data in a call to the tool, each kind on its own. MONITOR unless set, and OFF for email, phone and ipAddress.",
+          "properties": {
+            "creditCard": {
+              "enum": [
+                "OFF",
+                "MONITOR",
+                "REDACT",
+                "VERIFY_FIRST",
+                "WAIT_FOR_APPROVAL",
+                "BLOCK"
+              ]
+            },
+            "ssn": {
+              "enum": [
+                "OFF",
+                "MONITOR",
+                "REDACT",
+                "VERIFY_FIRST",
+                "WAIT_FOR_APPROVAL",
+                "BLOCK"
+              ]
+            },
+            "bankAccount": {
+              "enum": [
+                "OFF",
+                "MONITOR",
+                "REDACT",
+                "VERIFY_FIRST",
+                "WAIT_FOR_APPROVAL",
+                "BLOCK"
+              ]
+            },
+            "iban": {
+              "enum": [
+                "OFF",
+                "MONITOR",
+                "REDACT",
+                "VERIFY_FIRST",
+                "WAIT_FOR_APPROVAL",
+                "BLOCK"
+              ]
+            },
+            "driversLicense": {
+              "enum": [
+                "OFF",
+                "MONITOR",
+                "REDACT",
+                "VERIFY_FIRST",
+                "WAIT_FOR_APPROVAL",
+                "BLOCK"
+              ]
+            },
+            "email": {
+              "enum": [
+                "OFF",
+                "MONITOR",
+                "REDACT",
+                "VERIFY_FIRST",
+                "WAIT_FOR_APPROVAL",
+                "BLOCK"
+              ]
+            },
+            "phone": {
+              "enum": [
+                "OFF",
+                "MONITOR",
+                "REDACT",
+                "VERIFY_FIRST",
+                "WAIT_FOR_APPROVAL",
+                "BLOCK"
+              ]
+            },
+            "ipAddress": {
+              "enum": [
+                "OFF",
+                "MONITOR",
+                "REDACT",
+                "VERIFY_FIRST",
+                "WAIT_FOR_APPROVAL",
+                "BLOCK"
+              ]
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
     },
     "ManifestV2_type": {
       "type": "object",
@@ -1652,6 +2904,22 @@
         }
       },
       "additionalProperties": false
+    },
+    "ManifestV2_voiceConfig": {
+      "type": "object",
+      "properties": {
+        "voiceModel": {
+          "type": "string"
+        },
+        "voiceName": {
+          "type": "string"
+        },
+        "voiceWatermark": {
+          "type": "string",
+          "description": "ON adds a hidden mark to the voice, so a recording of it can be recognized. OFF is the default. Saved like a tool's permission."
+        }
+      },
+      "additionalProperties": true
     },
     "ManifestV2_workQueue": {
       "type": "object",

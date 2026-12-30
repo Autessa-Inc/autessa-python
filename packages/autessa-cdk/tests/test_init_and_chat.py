@@ -44,7 +44,9 @@ def test_init_writes_the_agent_project(project):
     assert agent["logicalId"] == "OrderDeskAgent" == agent_logical_id("order-desk")
     assert agent["agent"]["model"] == "SMALL_INSTRUCTION_FOLLOWING" and agent["toolRefs"] == ["LookupOrder"]
     assert agent["agent"]["agentInstructions"].startswith("You help customers")
-    assert manifest["firewallPolicies"][0]["agent"] == "OrderDeskAgent"
+    assert agent["firewall"] == {"userInputs": {"promptInjection": "BLOCK"}}
+    assert manifest["resources"]["tools"][0]["tool"]["toolCallChecks"] == {"promptInjectionInResults": "BLOCK"}
+    assert "firewallPolicies" not in manifest
 
 
 def test_init_refuses_to_overwrite(project, tmp_path):
@@ -327,9 +329,9 @@ def test_chat_stage_sets_up_the_local_harness_agent_with_the_stage_deploy_key(pr
     assert setup["stage"] == "dev" and setup["variables"] == {}
     assert setup["agent"] == manifest["resources"]["agents"][0]
     assert setup["agent"]["logicalId"] == "OrderDeskAgent" and setup["agent"]["toolRefs"] == ["LookupOrder"]
-    # The agent's firewall setting goes with it, as the project gives it.
-    assert setup["firewall"] and setup["firewall"] == next(
-        f["setting"] for f in manifest["firewallPolicies"] if f["agent"] == "OrderDeskAgent")
+    # The agent's firewall config goes with it, as the project gives it.
+    assert setup["agent"]["firewall"] == {"userInputs": {"promptInjection": "BLOCK"}}
+    assert "firewall" not in setup
     assert seen[1]["body"] == {"message": "Where is order A1?"}
     assert seen[2]["body"] == {"message": "Thanks", "conversationId": "conv_1"}
     assert seen[3]["body"] == {"conversationId": "conv_1"}

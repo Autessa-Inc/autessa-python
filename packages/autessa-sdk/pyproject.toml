@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "autessa-sdk"
 dynamic = ["version"]
-description = "Every Autessa feature in one install: firewall, SecurePass redaction, RAG, messaging, phone, evals, approvals, Agent Cards, agents and synthetic data."
+description = "Every Autessa feature in one install: firewall, SecurePass redaction, RAG, messaging, phone, webinars, evals, approvals, Agent Cards, agents and synthetic data."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
@@ -25,18 +25,20 @@ classifiers = [
   "Typing :: Typed",
 ]
 dependencies = [
-  "autessa-core>=0.4.2,<0.5",
-  "autessa-firewall>=0.4.2,<0.5",
-  "autessa-redact>=0.4.2,<0.5",
-  "autessa-rag>=0.4.2,<0.5",
-  "autessa-messaging>=0.4.2,<0.5",
-  "autessa-phone>=0.4.2,<0.5",
-  "autessa-evals>=0.4.2,<0.5",
-  "autessa-approvals>=0.4.2,<0.5",
-  "autessa-bank>=0.4.2,<0.5",
-  "autessa-cards>=0.4.2,<0.5",
-  "autessa-agents>=0.4.2,<0.5",
-  "autessa-synth>=0.4.2,<0.5",
+  "autessa-core>=0.5.0,<0.6",
+  "autessa-firewall>=0.5.0,<0.6",
+  "autessa-redact>=0.5.0,<0.6",
+  "autessa-rag>=0.5.0,<0.6",
+  "autessa-messaging>=0.5.0,<0.6",
+  "autessa-phone>=0.5.0,<0.6",
+  "autessa-webinars>=0.5.0,<0.6",
+  "autessa-evals>=0.5.0,<0.6",
+  "autessa-approvals>=0.5.0,<0.6",
+  "autessa-bank>=0.5.0,<0.6",
+  "autessa-connectors>=0.5.0,<0.6",
+  "autessa-cards>=0.5.0,<0.6",
+  "autessa-agents>=0.5.0,<0.6",
+  "autessa-synth>=0.5.0,<0.6",
 ]
 
 [project.urls]

@@ -1,0 +1,44 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "autessa-webinars"
+dynamic = ["version"]
+description = "Run Autessa Webinars from your own code: webinars, speakers, registrants, polls, recordings, clips, translations, registration sync, teleprompter and the embed."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+authors = [{ name = "Autessa, Inc." }]
+keywords = ["autessa", "webinars", "video", "events"]
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Operating System :: OS Independent",
+  "Typing :: Typed",
+]
+dependencies = [
+  "autessa-core>=0.5.0,<0.6",
+]
+
+[project.urls]
+Homepage = "https://docs.autessa.com"
+Repository = "https://github.com/Autessa-Inc/autessa-python"
+Issues = "https://github.com/Autessa-Inc/autessa-python/issues"
+Changelog = "https://github.com/Autessa-Inc/autessa-python/blob/main/packages/autessa-webinars/CHANGELOG.md"
+
+[tool.hatch.version]
+path = "src/autessa/webinars/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/autessa"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "README.md", "LICENSE", "CHANGELOG.md"]

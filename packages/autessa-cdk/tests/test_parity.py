@@ -363,7 +363,7 @@ def test_tools_name_the_companys_connections(tmp_path):
 
 def test_resource_dependencies_order_the_deploy(tmp_path):
     from autessa.cdk import (
-        BuildError, Column, FirewallPolicy, Grant, Manager, McpServer, PhoneNumber, Role, RowLevelSecurity,
+        BuildError, Column, Grant, Manager, McpServer, PhoneNumber, Role, RowLevelSecurity,
         ScheduledEvent, SecretRef, Table, Tool, Trigger, Webhook, company_role,
     )
 
@@ -377,8 +377,7 @@ def test_resource_dependencies_order_the_deploy(tmp_path):
                      predicate={"column": "ownerEmail", "equals": "{{principal.email}}"}, roles=[support])
     lookup = Tool(p, "LookupOrder", source="tools/lookup-order.as", secrets=[secret])
     mcp = McpServer(p, "Docs", url="https://mcp.example.test", auth_secret=secret)
-    strict = FirewallPolicy(p, "Strict", policy={"mode": "ENFORCE"})
-    agent = Agent(p, "SupportAgent", instructions="Help.", tools=[lookup], table=faq, mcp_server=mcp, firewall=strict)
+    agent = Agent(p, "SupportAgent", instructions="Help.", tools=[lookup], table=faq, mcp_server=mcp)
     desk = Manager(p, "Desk", agents=[agent])
     Trigger(p, "OnNewFaq", table=faq, trigger_type="ROW_INSERTED", invoke_tool=lookup)
     ScheduledEvent(p, "Nightly", target=desk, config={"cron": "0 2 * * *"})
@@ -389,7 +388,7 @@ def test_resource_dependencies_order_the_deploy(tmp_path):
     # The same edges, in the same order, as the Java and JavaScript SDKs write for this project.
     assert list(deps.items()) == [
         ("Faq", ["SupportTeam"]), ("LookupOrder", ["CrmToken"]), ("Docs", ["CrmToken"]),
-        ("SupportAgent", ["LookupOrder", "Docs", "Faq", "Strict"]), ("Desk", ["SupportAgent"]), ("Nightly", ["Desk"]),
+        ("SupportAgent", ["LookupOrder", "Docs", "Faq"]), ("Desk", ["SupportAgent"]), ("Nightly", ["Desk"]),
         ("Inbound", ["SupportAgent"]), ("MainLine", ["SupportAgent"]),
     ]
     assert "OnNewFaq" not in deps, "the deploy applies triggers with their table"

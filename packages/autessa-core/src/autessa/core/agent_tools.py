@@ -8,7 +8,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from ._client import path
-from ._feature import AsyncFeature, SyncFeature
+from ._feature import AsyncFeature, SyncFeature, json_content, to_json_value
 from ._generated.models import AgentTool, AgentToolInvokeResponse, AgentToolsListResponse
 from .errors import AgentToolError
 
@@ -27,15 +27,36 @@ BUILTIN_TOOLS = (
 )
 
 
-def _invoke_body(input: Mapping[str, Any] | None, session_id: str | None) -> dict[str, Any]:
-    body: dict[str, Any] = {"input": dict(input or {})}
+def _invoke_request(
+    name: str,
+    input: Mapping[str, Any] | None,
+    session_id: str | None,
+    firewall_id: str | None,
+    subject_id: str | None,
+    voice: bool,
+    timeout: float | None,
+    max_attempts: int | None,
+) -> dict[str, Any]:
+    body: dict[str, Any] = {"input": to_json_value(dict(input or {}), "input")}
     if session_id:
         body["sessionId"] = session_id
-    return body
+    if firewall_id:
+        body["firewallId"] = firewall_id
+    if subject_id:
+        body["subjectId"] = subject_id
+    if voice:
+        body["voice"] = True
+    return {
+        "method": "POST",
+        "url_path": path("/clients/agent-tools/{name}/invoke", name=name),
+        "timeout": timeout,
+        "max_attempts": max_attempts,
+        **json_content(body),
+    }
 
 
 def _check(name: str, result: AgentToolInvokeResponse) -> Any:
-    if result.is_error:
+    if result.is_error or result.stopped is not None:
         output = result.output
         message = None
         if isinstance(output, str):
@@ -46,6 +67,7 @@ def _check(name: str, result: AgentToolInvokeResponse) -> Any:
             f"The tool {name} reported an error: {message or output!r}",
             code="TOOL_ERROR",
             details={"tool": name, "output": output},
+            stopped=result.stopped,
         )
     return result.output
 
@@ -69,17 +91,61 @@ class AgentTools(SyncFeature):
         return list(AgentToolsListResponse.model_validate(data).tools or [])
 
     def invoke(
-        self, name: str, input: Mapping[str, Any] | None = None, *, session_id: str | None = None
+        self,
+        name: str,
+        input: Mapping[str, Any] | None = None,
+        *,
+        session_id: str | None = None,
+        firewall_id: str | None = None,
+        subject_id: str | None = None,
+        voice: bool = False,
+        timeout: float | None = None,
+        max_attempts: int | None = None,
     ) -> AgentToolInvokeResponse:
-        """Run a tool and return ``{output, is_error}`` without raising on a tool error."""
-        data = self._request(
-            "POST", path("/clients/agent-tools/{name}/invoke", name=name), json=_invoke_body(input, session_id)
-        )
-        return AgentToolInvokeResponse.model_validate(data)
+        """Run a tool and return ``{output, is_error, stopped}`` without raising on a tool error.
 
-    def run(self, name: str, input: Mapping[str, Any] | None = None, *, session_id: str | None = None) -> Any:
-        """Run a tool and return its output. Raises :class:`AgentToolError` if the tool fails."""
-        return _check(name, self.invoke(name, input, session_id=session_id))
+        When ``stopped`` is set, never use ``output`` as a result.
+
+        Args:
+            name: The tool's name.
+            input: The tool's arguments.
+            session_id: Ties the call to a conversation, for history. With a ``firewall_id``, or for a tool that needs
+                a verified person, it is the signed session id: ``Firewall.run_autessa_tool`` in ``autessa-firewall``
+                gets one and asks the person for you.
+            firewall_id: Which external agent runs the tool: its firewall config decides, on Autessa's side. Without it
+                there is no firewall.
+            subject_id: Your own id for the person, exactly as the session was started with. From your server's
+                sign-in, never from the browser or the model.
+            voice: The person speaks their answers, as on a phone call.
+            timeout: Seconds to wait for this call.
+            max_attempts: Tries for this call. 1 never runs a tool a second time.
+        """
+        request = _invoke_request(name, input, session_id, firewall_id, subject_id, voice, timeout, max_attempts)
+        return AgentToolInvokeResponse.model_validate(self._request(**request))
+
+    def run(
+        self,
+        name: str,
+        input: Mapping[str, Any] | None = None,
+        *,
+        session_id: str | None = None,
+        firewall_id: str | None = None,
+        subject_id: str | None = None,
+        voice: bool = False,
+        timeout: float | None = None,
+        max_attempts: int | None = None,
+    ) -> Any:
+        """Run a tool and return its output. Same options as :meth:`invoke`.
+
+        Raises :class:`AgentToolError` if the tool fails or the call was stopped (``error.stopped`` says why).
+        """
+        return _check(
+            name,
+            self.invoke(
+                name, input, session_id=session_id, firewall_id=firewall_id, subject_id=subject_id, voice=voice,
+                timeout=timeout, max_attempts=max_attempts,
+            ),
+        )
 
 
 class AsyncAgentTools(AsyncFeature):
@@ -93,14 +159,38 @@ class AsyncAgentTools(AsyncFeature):
         return list(AgentToolsListResponse.model_validate(data).tools or [])
 
     async def invoke(
-        self, name: str, input: Mapping[str, Any] | None = None, *, session_id: str | None = None
+        self,
+        name: str,
+        input: Mapping[str, Any] | None = None,
+        *,
+        session_id: str | None = None,
+        firewall_id: str | None = None,
+        subject_id: str | None = None,
+        voice: bool = False,
+        timeout: float | None = None,
+        max_attempts: int | None = None,
     ) -> AgentToolInvokeResponse:
-        """Run a tool and return ``{output, is_error}``."""
-        data = await self._request(
-            "POST", path("/clients/agent-tools/{name}/invoke", name=name), json=_invoke_body(input, session_id)
-        )
-        return AgentToolInvokeResponse.model_validate(data)
+        """Run a tool and return ``{output, is_error, stopped}``. See :meth:`AgentTools.invoke`."""
+        request = _invoke_request(name, input, session_id, firewall_id, subject_id, voice, timeout, max_attempts)
+        return AgentToolInvokeResponse.model_validate(await self._request(**request))
 
-    async def run(self, name: str, input: Mapping[str, Any] | None = None, *, session_id: str | None = None) -> Any:
-        """Run a tool and return its output. Raises :class:`AgentToolError` if the tool fails."""
-        return _check(name, await self.invoke(name, input, session_id=session_id))
+    async def run(
+        self,
+        name: str,
+        input: Mapping[str, Any] | None = None,
+        *,
+        session_id: str | None = None,
+        firewall_id: str | None = None,
+        subject_id: str | None = None,
+        voice: bool = False,
+        timeout: float | None = None,
+        max_attempts: int | None = None,
+    ) -> Any:
+        """Run a tool and return its output. Raises :class:`AgentToolError` if it fails or was stopped."""
+        return _check(
+            name,
+            await self.invoke(
+                name, input, session_id=session_id, firewall_id=firewall_id, subject_id=subject_id, voice=voice,
+                timeout=timeout, max_attempts=max_attempts,
+            ),
+        )

@@ -56,6 +56,18 @@ def test_send_remembers_the_agent_and_joins_text_parts(opts):
 
 
 @respx.mock
+def test_what_the_firewall_did_and_every_way_to_verify(opts):
+    respx.post(f"{BASE}/clients/agents/execute").mock(return_value=_reply(
+        "Sorry.",
+        firewall={"messageBlocked": True, "waitingForApproval": [{"eventId": "ev_1", "toolName": "refund", "since": "now"}]},
+        authChallengeRequest={"challengeId": "ch_1", "methods": ["WORD_OF_THE_DAY", "BY_LETTER"], "prompt": "Your word?"},
+    ))
+    reply = Agents(**opts).send("c1", "hi", agent_id=A)
+    assert reply.firewall.message_blocked and reply.firewall.waiting_for_approval[0].tool_name == "refund"
+    assert reply.auth_challenge_request.methods == ["WORD_OF_THE_DAY", "BY_LETTER"]
+
+
+@respx.mock
 def test_conversation_calls(opts):
     respx.post(f"{BASE}/clients/agents/execute-create").mock(return_value=httpx.Response(200, json={"conversationId": "c1"}))
     respx.post(f"{BASE}/clients/agents/execute").mock(return_value=_reply("hello"))
@@ -142,6 +154,35 @@ async def test_async_agents(opts):
             assert (await c.send("again")).reply == "async hello"
         assert await agents.status("c9") == "CLOSED"
     assert close.call_count == 1 and status.call_count == 1
+
+
+WHO = {"agentId": A, "subjectId": "customer-42"}
+
+
+@respx.mock
+def test_who_uses_the_agent_is_said_when_the_conversation_starts_and_only_then(opts):
+    create = respx.post(f"{BASE}/clients/agents/execute-create").mock(return_value=httpx.Response(200, json={"conversationId": "c1"}))
+    execute = respx.post(f"{BASE}/clients/agents/execute").mock(return_value=_reply("ok"))
+    agents = Agents(**opts)
+    agents.start(A, "hi", subject_id="customer-42", external_id="ticket-9")
+    agents.create(A, subject_id="customer-42")
+    agents.conversation(A, subject_id="customer-42")
+    agents.create(A)
+    agents.start(A, "hi", subject_id=None)
+    assert [_body(create, i) for i in range(5)] == [WHO, WHO, WHO, {"agentId": A}, {"agentId": A}]
+    assert "subjectId" not in _body(execute, 0) and _body(execute, 0)["environmentVariables"] == {"externalId": "ticket-9"}
+
+
+@respx.mock
+async def test_async_who_uses_the_agent(opts):
+    create = respx.post(f"{BASE}/clients/agents/execute-create").mock(return_value=httpx.Response(200, json={"conversationId": "c1"}))
+    respx.post(f"{BASE}/clients/agents/execute").mock(return_value=_reply("ok"))
+    async with AsyncAgents(**opts) as agents:
+        await agents.start(A, "hi", subject_id="customer-42")
+        await agents.create(A, subject_id="customer-42")
+        await agents.conversation(A, subject_id="customer-42")
+        await agents.start(A, "hi")
+    assert [_body(create, i) for i in range(4)] == [WHO, WHO, WHO, {"agentId": A}]
 
 
 @respx.mock

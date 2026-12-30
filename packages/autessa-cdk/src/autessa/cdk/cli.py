@@ -20,8 +20,9 @@ import yaml
 from autessa.core import AutessaError
 
 from . import __version__
+from .constructs import ConstructError
 from .deploy import DeployClient, apply_key
-from .diff import count_adopted, count_cost_bearing, count_destructive, count_widening, format_diff
+from .diff import count_adopted, count_cost_bearing, count_destructive, count_widening, format_diff, format_outcome
 from .harness import HarnessError, before_deploy, run_tests
 from .harness import chat as harness_chat
 from .harness import HARNESS_AGENT_NAME, deployed_chat
@@ -221,7 +222,7 @@ def _print_turn(ctx: _Ctx, turn: Any) -> None:
         return
     note = ""
     if turn.blocked:
-        note = "  (blocked by the firewall policy; this is its safe reply)"
+        note = "  (blocked by the agent's firewall; this is its safe reply)"
     elif turn.stop_reason == "max_iterations":
         note = f"  (stopped after {turn.turns} model turns: the agent's maxIterations)"
     ctx.say(f"{ctx.args.agent}> {turn.reply if turn.reply is not None else ''}{note}")
@@ -340,6 +341,8 @@ def cmd_deploy(ctx: _Ctx) -> int:
         else:
             ctx.warn(f"Deployment {done.deployment_id} {done.status}: {done.error or 'no details'}")
             worst = EXIT_FAILED
+        for line in format_outcome(done, preview):
+            ctx.say(f"  {line}")
     return worst
 
 
@@ -458,7 +461,7 @@ def cmd_pull(ctx: _Ctx) -> int:
     out_file = ctx.root / "autessa.yaml"
     if out_file.exists() and not ctx.args.force:
         raise BuildError("autessa.yaml already exists. Pass --force to replace it.")
-    keys = ("project", "metadata", "resources", "apps", "permissions", "firewallPolicies", "variables")
+    keys = ("project", "metadata", "resources", "apps", "permissions", "variables")
     project = {k: manifest[k] for k in keys if k in manifest}
     written = 0
     for f in exported.files or []:
@@ -677,7 +680,7 @@ def run(
     ctx = _Ctx(args, out or sys.stdout, err or sys.stderr, client_factory or _default_client)
     try:
         return int(args.func(ctx))
-    except (BuildError, StageError) as exc:
+    except (BuildError, ConstructError, StageError) as exc:
         ctx.warn(f"Error: {exc}")
         return EXIT_ERROR
     except AutessaError as exc:

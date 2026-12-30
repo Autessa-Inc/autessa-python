@@ -2,6 +2,10 @@
 
 All notable changes to this package are listed here. This project uses semantic versioning.
 
+## 0.5.0 (unreleased)
+
+- No code changes. Released together with the other packages in this repo.
+
 ## 0.4.2
 
 - New `Archive`: `Archive(project, "audit", table=events, analytics_table=events_archive, hot_days=90, archive_years=7, lock="COMPLIANCE")` writes `resources.archives`, copying an append-only table (`table=`) or a change log (`change_log=`) into an analytics table as rows arrive. The analytics table keeps `hot_days` days queryable and archives each older day for `archive_years` years (1 to 99) under a storage lock: `GOVERNANCE` (the default), `COMPLIANCE` (nobody can delete early, or weaken it) or `NONE`. Masked columns are never copied. The build checks that the source and the analytics table are in the project and allows one archive per analytics table. A grant can't name an archive, because archives have no sharing. The ManifestV2 schema copy matches the platform's.
@@ -11,6 +15,35 @@ All notable changes to this package are listed here. This project uses semantic 
 - New `RowShares` and `ROW_SHARED`: `Table(row_shares=RowShares(group=, group_column=))` writes `schema.rowShares`, so rows can be shared with people, teams or the whole company, one by one or by share group (every row whose `group_column` holds one key, in every table naming the group). A role with `predicate=ROW_SHARED` sees only the rows shared with each person. The construct refuses a group name the platform would, a group column that is missing, masked or not SHORT_TEXT/LONG_TEXT/INTEGER, and `ROW_SHARED` on a table without `row_shares`.
 - The build warns when a role can write a masked column it reads masked (no `VISIBLE` rule): an app that saves the whole row writes the placeholder over the real value.
 - The local test runner shares rows as the platform does (`autessa.autessadb.shares.share`, `list`, `unshare`; a new row shared with its writer) and, as on the platform, shows a masked column masked unless a rule makes it `VISIBLE` (a `<table>_READ` role used to see it). Rebuilt from `@autessa/cdk`.
+
+Firewall policies are gone: each agent has its own firewall config. The old names are refused, with what to write instead.
+
+- Changed: `firewall=` on an `Agent` is its whole firewall config, in the manifest's own names, for example
+  `{"userInputs": {"promptInjection": "BLOCK"}}`. It is written next to the agent, and no policy is made for it.
+- Changed: an agent's `tools` may be `{"tool": ..., "permission": ...}`, with what this agent may do with the tool: `ALLOWED`,
+  `VERIFY_FIRST`, `WAIT_FOR_APPROVAL` or `BLOCKED`.
+- Added: `Tool` takes `disclosure` and `tool_call_checks`, and so do the saved payment tools.
+- Changed: `AuthGate` has `status` (`ON` unless set), `passphrase` and `verified_for_minutes`, no longer `enabled`,
+  `passphrase_id` and `freshness_minutes`. Its methods are `AUTHENTICATOR_CODE`, `APPROVE_ON_PHONE`, `WORD_OF_THE_DAY`,
+  `PASSPHRASE` and `APP_RECORD`.
+- Added: `ExternalAgent`, an agent that runs in your own app, with its firewall config. Its `firewall_id` is
+  `{{ref:<logical id>}}`, for tools, apps and phone numbers.
+- Added: `CompanyFirewallSettings`, how people verify who they are, for every agent of the company. An agent's `firewall`
+  only has `verification.skipMethods`: the company's ways to verify that it doesn't use.
+- Added: `diff` and `deploy` name what was taken out of the project but stays because `--prune` is off.
+- Changed: a phone number's `external_agent` takes `firewallId` (an `ExternalAgent`, or a `firewallId` as text), no longer
+  `firewall`.
+- Changed: `FirewallPolicy` can't be made any more, and `FIREWALL_POLICY_SETTINGS` is removed.
+- Added: the build and the local checks refuse, with the deploy API's wording, a firewall setting, value or reference that
+  can't be right. The settings come from the API spec.
+- Fixed: in `autessa.yaml`, `ON`, `OFF`, `YES` and `NO` in firewall settings are read as words, as in the other languages.
+- Fixed: a mistake in `autessa.config.py` that a construct refuses is a plain error in the CLI (exit 1), no longer a traceback.
+- Fixed: an `authGate` in a tool's `config=` is no longer left out.
+- Added: after a deploy the CLI prints what Autessa made, such as a `firewallId`, and warnings the preview couldn't give yet.
+  In code, `format_outcome(deployment, preview)`.
+- `chat --stage` sends the agent's firewall config with the agent.
+- `init agent` writes a firewall config and `tool_call_checks`. The local test runner is rebuilt from `@autessa/cdk` with
+  these checks.
 
 - `Content` takes `when_added_later` (written as `whenAddedLater`): values written instead of the shipped ones when a deploy adds a row to a tenant that already has this content, so a new rule can arrive switched off (`{"enabled": False, "review_state": "NEW"}`) for the tenant to turn on. A first deploy writes the shipped values. A column the rows also have takes policy `ADD`; one only named here needs no policy. The construct and the local checks refuse, with the deploy API's wording, a value that isn't an object, the key column, a shipped column whose policy isn't `ADD`, a column the table doesn't have and a masked column. The ManifestV2 schema copy matches the platform's.
 - A grant may name a `Type`, `SecretRef`, `AppKey`, `PhoneNumber` or `WorkQueue`, as the deploy API now shares every kind. Each is written with its resource in deploy order.

@@ -66,7 +66,11 @@ evals.simulate(target=target, languages=["en", "es"], multi_turn=True)
 # scorecard rows split per language in row.languages; multi-turn attempts report turns and caught_at_turn
 ```
 
-`headers={"X-Api-Key": "<secret name>"}` sends a header whose value comes from an Autessa Secret.
+`headers={"X-Api-Key": "<secret name>"}` sends a header whose value comes from an Autessa Secret. Add
+`firewall_id="fw_..."` to have an external agent's firewall config judge the replies.
+
+Attack an **external agent's firewall config** on its own: `evals.simulate(target={"firewall_id": "fw_..."})`, or
+`evals.simulate(firewall_id="fw_...")`.
 
 ## Reference
 
@@ -75,7 +79,7 @@ evals.simulate(target=target, languages=["en", "es"], multi_turn=True)
   and check the webhook with `verify_webhook`.
 - `grade_all(transcripts)`: grade many, wait, and get `job` and every finished item (`items`) in the order submitted.
 - `get_job`, `list_jobs`, `list_job_items`, `wait_for_job`, `get_item`, `wait_for_item`, `get_item_by_external_id`
-- `simulate(...)` waits and returns the scorecard; `start_simulation`, `get_simulation` and
+- `simulate(target= | agent_id= | firewall_id=, categories=, languages=, multi_turn=)` waits and returns the scorecard; `start_simulation`, `get_simulation` and
   `wait_for_simulation` do it in steps.
 - `ATTACK_CATEGORIES` lists the attack packs.
 - `AsyncEvals`: the same, as coroutines.

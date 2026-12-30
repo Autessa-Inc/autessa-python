@@ -18,11 +18,14 @@ the server's error body had. Catch the subtype you care about::
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 
-from .keys import key_hint_for
+from .keys import key_hint_for, key_requirement_for
+
+if TYPE_CHECKING:
+    from ._generated.models import StoppedToolCall
 
 __all__ = [
     "AutessaError",
@@ -167,7 +170,14 @@ class AutessaTimeoutError(AutessaError, TimeoutError):
 
 
 class AgentToolError(AutessaError):
-    """An agent tool ran but reported an error (``isError`` was true)."""
+    """An agent tool reported an error, or the call was stopped (``isError`` was true).
+
+    ``stopped`` is set when the call was stopped: why, and the verification to run when the person has to verify first.
+    """
+
+    def __init__(self, message: str, *, stopped: StoppedToolCall | None = None, **kwargs: Any) -> None:
+        super().__init__(message, **kwargs)
+        self.stopped = stopped
 
 
 class ConfigError(AutessaError, ValueError):
@@ -324,10 +334,11 @@ def error_from_response(response: httpx.Response, *, path: str | None = None) ->
         code = _DEFAULT_CODES.get(status, "SERVER_ERROR" if status >= 500 else "ERROR")
     req_path = path if path is not None else response.request.url.path if response.request else ""
     # Only when Autessa itself refused the key: an HTML page or bare body from a proxy, CDN or firewall in
-    # between says nothing about the key.
-    if status in (401, 403) and not hint and is_autessa_error_body(body):
-        hint = key_hint_for(req_path, "reach", message if status == 403 else None) or (
-            KEY_401_HINT if status == 401 else None)
+    # between says nothing about the key. Neither does a refused session: that is about the conversation.
+    if status in (401, 403) and not hint and is_autessa_error_body(body) and not code.startswith("SESSION_"):
+        hint = key_hint_for(req_path, "reach", message, status)
+        if hint is None and status == 401 and key_requirement_for(req_path) is None:
+            hint = KEY_401_HINT
     if status == 402:
         hint = BUDGET_HINT
     cls = _error_class(status)

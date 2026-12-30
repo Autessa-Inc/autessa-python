@@ -45,7 +45,7 @@ Stop clicking the same tenant together by hand in every environment. The Autessa
    lookup = Tool(project, "LookupOrder", source="tools/lookup_order.as",
                  inputs={"type": "object", "properties": {"orderId": {"type": "string"}}})
    agent = Agent(project, "SupportAgent", instructions=f"Start with: {greeting}", model="small",
-                 tools=[lookup], table=faq, firewall={"mode": "MONITOR"})
+                 tools=[lookup], table=faq, firewall={"userInputs": {"promptInjection": "BLOCK"}})
    Grant(project, "DevelopersEditFaq", principal=company_role("Developer"), resource=faq, level="EDIT")
    ```
 
@@ -98,7 +98,7 @@ Or start from a template: `autessa-cdk init agent order-desk`, then `cd order-de
 | `dev` | Serves the project's apps locally with sample data |
 | `build` | Writes `.autessa/manifest.json` and `.autessa/files/` (add `.autessa/` to `.gitignore`) |
 | `diff --stage X` | Shows what a deploy would change. Marks **WIDENS**, **WILL PURCHASE**, **ADOPT** and **DELETES DATA** |
-| `deploy --stage X` | Applies the project and waits for it to finish |
+| `deploy --stage X` | Applies the project and waits for it to finish. What you took out of the project stays, unless you add `--prune` |
 | `rollback --stage X` | Goes back to the previous deployment |
 | `remove --stage X` | Removes the whole project from a stage, after showing what goes and asking for the project's name |
 | `deployments --stage X` | Lists past deployments |

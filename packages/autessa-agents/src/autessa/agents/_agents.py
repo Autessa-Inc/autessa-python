@@ -140,6 +140,10 @@ def _execute_body(
     return body
 
 
+def _create_body(agent_id: str, subject_id: str | None) -> dict[str, str]:
+    return {"agentId": agent_id, **({"subjectId": subject_id} if subject_id else {})}
+
+
 def _first_turn_env(external_id: str | None, metadata: Mapping[str, Any] | None) -> dict[str, str]:
     """Your own id and metadata, as the environment variables the agent's tools read."""
     env = {k: str(v).lower() if isinstance(v, bool) else str(v) for k, v in (metadata or {}).items()}
@@ -224,7 +228,7 @@ class _Ids:
 class Agents(SyncFeature):
     """Talk to your deployed Autessa agents.
 
-    The agent's firewall policy runs on the server, on every turn.
+    The agent's own firewall runs on the server, on every turn.
 
     Example::
 
@@ -242,13 +246,20 @@ class Agents(SyncFeature):
         super().__init__(api_key, **options)
         self._ids = _Ids()
 
-    def create(self, agent_id: str, *, external_id: str | None = None, metadata: Mapping[str, Any] | None = None) -> str:
+    def create(self, agent_id: str, *, external_id: str | None = None, metadata: Mapping[str, Any] | None = None,
+               subject_id: str | None = None) -> str:
         """Open a conversation with no first message. Returns its id.
 
         ``external_id`` and ``metadata`` reach the agent's tools as environment variables
         (``externalId``, and one per metadata key) with the first message this client sends.
+
+        ``subject_id`` is your own ID for the person who uses the agent, at most 200 characters. They then stay the same
+        person in all their conversations: they can verify with the authenticator app they set up under this ID, and
+        wrong answers, lockouts and limits for each person count for them. Without it, each conversation counts by
+        itself. It can't change later in the conversation. Send it only from your own server, with an API key that isn't
+        allowed on any website: anything else is refused (400).
         """
-        data = self._request("POST", "/clients/agents/execute-create", json={"agentId": agent_id})
+        data = self._request("POST", "/clients/agents/execute-create", json=_create_body(agent_id, subject_id))
         conversation_id = _conversation_id(data)
         self._ids.remember(conversation_id, agent_id, _first_turn_env(external_id, metadata))
         return conversation_id
@@ -264,9 +275,13 @@ class Agents(SyncFeature):
         prompt_variables: Mapping[str, str] | None = None,
         environment_variables: Mapping[str, str] | None = None,
         output_mode: OutputMode | None = None,
+        subject_id: str | None = None,
     ) -> AgentReply:
-        """Start a conversation and send its first message. The reply carries ``conversation_id``."""
-        conversation_id = self.create(agent_id, external_id=external_id, metadata=metadata)
+        """Start a conversation and send its first message. The reply carries ``conversation_id``.
+
+        ``subject_id`` says who uses the agent, see :meth:`create`.
+        """
+        conversation_id = self.create(agent_id, external_id=external_id, metadata=metadata, subject_id=subject_id)
         return self.send(conversation_id, message, agent_id=agent_id, attachments=attachments,
                          prompt_variables=prompt_variables,
                          environment_variables=environment_variables, output_mode=output_mode)
@@ -347,14 +362,15 @@ class Agents(SyncFeature):
         """Upload WAV audio (16-bit mono PCM) for this agent."""
         return self._upload("AUDIO", agent_id, source, None, None, sample_rate)
 
-    def conversation(self, agent_id: str, *, external_id: str | None = None,
-                     metadata: Mapping[str, Any] | None = None) -> Conversation:
+    def conversation(self, agent_id: str, *, external_id: str | None = None, metadata: Mapping[str, Any] | None = None,
+                     subject_id: str | None = None) -> Conversation:
         """Open a conversation and get a small helper for it::
 
             with agents.conversation("agt_7Qk2") as c:
                 print(c.send("Where is order A1?").reply)
         """
-        return Conversation(self, agent_id, self.create(agent_id, external_id=external_id, metadata=metadata))
+        conversation_id = self.create(agent_id, external_id=external_id, metadata=metadata, subject_id=subject_id)
+        return Conversation(self, agent_id, conversation_id)
 
 
 class AsyncAgents(AsyncFeature):
@@ -367,14 +383,16 @@ class AsyncAgents(AsyncFeature):
         self._ids = _Ids()
 
     async def create(self, agent_id: str, *, external_id: str | None = None,
-                     metadata: Mapping[str, Any] | None = None) -> str:
+                     metadata: Mapping[str, Any] | None = None, subject_id: str | None = None) -> str:
         """Open a conversation with no first message. Returns its id.
 
         ``external_id`` and ``metadata`` reach the agent's tools as environment variables
         (``externalId``, and one per metadata key) with the first message this client sends.
+
+        ``subject_id`` says who uses the agent, see :meth:`Agents.create`.
         """
         data = await self._request("POST", "/clients/agents/execute-create",
-                                   json={"agentId": agent_id})
+                                   json=_create_body(agent_id, subject_id))
         conversation_id = _conversation_id(data)
         self._ids.remember(conversation_id, agent_id, _first_turn_env(external_id, metadata))
         return conversation_id
@@ -390,9 +408,10 @@ class AsyncAgents(AsyncFeature):
         prompt_variables: Mapping[str, str] | None = None,
         environment_variables: Mapping[str, str] | None = None,
         output_mode: OutputMode | None = None,
+        subject_id: str | None = None,
     ) -> AgentReply:
-        """Start a conversation and send its first message."""
-        conversation_id = await self.create(agent_id, external_id=external_id, metadata=metadata)
+        """Start a conversation and send its first message. ``subject_id`` says who uses the agent."""
+        conversation_id = await self.create(agent_id, external_id=external_id, metadata=metadata, subject_id=subject_id)
         return await self.send(conversation_id, message, agent_id=agent_id, attachments=attachments,
                                prompt_variables=prompt_variables,
                                environment_variables=environment_variables, output_mode=output_mode)
@@ -473,9 +492,10 @@ class AsyncAgents(AsyncFeature):
         return await self._upload("AUDIO", agent_id, source, None, None, sample_rate)
 
     async def conversation(self, agent_id: str, *, external_id: str | None = None,
-                           metadata: Mapping[str, Any] | None = None) -> AsyncConversation:
+                           metadata: Mapping[str, Any] | None = None,
+                           subject_id: str | None = None) -> AsyncConversation:
         """Open a conversation and get a small helper for it."""
-        conversation_id = await self.create(agent_id, external_id=external_id, metadata=metadata)
+        conversation_id = await self.create(agent_id, external_id=external_id, metadata=metadata, subject_id=subject_id)
         return AsyncConversation(self, agent_id, conversation_id)
 
 

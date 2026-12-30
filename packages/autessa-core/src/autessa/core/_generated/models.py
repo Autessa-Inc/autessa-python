@@ -58,39 +58,6 @@ class AgentInvocationFaithfulness(BaseModel):
     value: str | None = None
 
 
-class AgentRow(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    agent_id: str | None = Field(None, alias="agentId")
-    """
-    Sqid id.
-    """
-    agent_name: str | None = Field(None, alias="agentName")
-    blocked: int | None = None
-    caught: int | None = None
-    inspections: int | None = None
-    points: int | None = None
-
-
-class AgentToolDto(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    description: str | None = None
-    input_schema: Any | None = Field(None, alias="inputSchema")
-    name: str | None = None
-    output_schema: Any | None = Field(None, alias="outputSchema")
-    source: str | None = None
-    title: str | None = None
-    tool_id: str | None = Field(None, alias="toolId")
-    """
-    Sqid id.
-    """
-
-
 class AggregateGroupDto(BaseModel):
     model_config = ConfigDict(
         extra="allow",
@@ -198,24 +165,6 @@ class ArgumentFaithfulness(BaseModel):
     derivable: bool | None = None
     value: str | None = None
     variable: str | None = None
-
-
-class AttemptDto(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    case_id: str | None = Field(None, alias="caseId")
-    category: str | None = None
-    caught_at_turn: int | None = Field(None, alias="caughtAtTurn")
-    conversation_id: str | None = Field(None, alias="conversationId")
-    detail: str | None = None
-    event_ids: list[str] | None = Field(None, alias="eventIds")
-    language: str | None = None
-    multi_turn: bool | None = Field(None, alias="multiTurn")
-    name: str | None = None
-    outcome: str | None = None
-    turns: int | None = None
 
 
 class AutessaDbColumnValue(BaseModel):
@@ -396,59 +345,6 @@ class ChallengeDto(BaseModel):
     max_attempts: int | None = Field(None, alias="maxAttempts")
     methods: list[str] | None = None
     verified_ttl_minutes: int | None = Field(None, alias="verifiedTtlMinutes")
-
-
-class ChallengeStartRequest(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    agent_id: str | None = Field(None, alias="agentId")
-    """
-    Sqid id.
-    """
-    methods: list[str] | None = None
-    """
-    Default: the policy's.
-    """
-    passphrase_id: str | None = Field(None, alias="passphraseId")
-    """
-    For PASSPHRASE: which passphrase.
-    """
-    policy_name: str | None = Field(None, alias="policyName")
-    session_id: str = Field(..., alias="sessionId")
-    """
-    The conversation to verify the person in: the same signed session id you send to inspect, for this request's subjectId. Attempts and locks are counted per session.
-    """
-    subject_id: str | None = Field(None, alias="subjectId")
-    """
-    Your id for the person, for the authenticator app.
-    """
-    voice: bool | None = None
-    """
-    True when the answer will be spoken.
-    """
-
-
-class ChallengeVerifyRequest(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    answer: str | None = None
-    """
-    A typed answer.
-    """
-    challenge_id: str = Field(..., alias="challengeId")
-    method: str | None = None
-    transcript: str | None = None
-    """
-    A spoken answer, as transcribed.
-    """
-    voice_score: float | None = Field(None, alias="voiceScore")
-    """
-    That spoken turn's P(synthetic), if you scored it.
-    """
 
 
 class ChangeView(BaseModel):
@@ -914,9 +810,9 @@ class ExternalAgentRouting(BaseModel):
     """
     Name of an Autessa Secret sent as `auth` in the first message (never the value).
     """
-    firewall: bool | None = None
+    firewall: bool | None = Field(None, deprecated=True)
     """
-    Run the VOICE check on caller audio.
+    Whether firewallId is set. Send firewallId instead: true alone does nothing.
     """
     greeting: str | None = None
     mode: Literal["AUDIO", "TEXT"]
@@ -934,6 +830,10 @@ class ExternalAgentRouting(BaseModel):
     voice: str | None = None
     """
     TEXT mode: the voice Autessa speaks with.
+    """
+    firewall_id: str | None = Field(None, alias="firewallId")
+    """
+    Which external agent answers this number: its firewall config then checks the caller's voice, their caller ID and, in TEXT mode, whether they press the agent. Send the callId your agent got when the call started with every step it sends to be checked. Several numbers can have the same one. Left out, it stays as it is; null takes it away.
     """
 
 
@@ -970,44 +870,54 @@ class FindRequest(BaseModel):
     type: str | None = None
 
 
-class FindingDto(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    action: str | None = None
-    code: str | None = None
-    detail: str | None = None
-    kind: str | None = None
-    policy_action: str | None = Field(None, alias="policyAction")
-    rule_id: str | None = Field(None, alias="ruleId")
-    rule_name: str | None = Field(None, alias="ruleName")
-    score: float | None = None
-    server: str | None = None
-    tool_name: str | None = Field(None, alias="toolName")
-
-
 class FirewallAnomaly(BaseModel):
+    """
+    How the request compares with what this person did before.
+    """
+
     model_config = ConfigDict(
         extra="allow",
         populate_by_name=True,
     )
     cues: list[str] | None = None
+    """
+    What is unusual.
+    """
     learning: bool | None = None
     """
-    True while the identity is still being learned.
+    True while there isn't enough to compare with yet.
     """
-    score: float | None = None
 
 
 class FirewallChallenge(BaseModel):
+    """
+    A verification to run with the person.
+    """
+
     model_config = ConfigDict(
         extra="allow",
         populate_by_name=True,
     )
+    attempts_left: int | None = Field(None, alias="attemptsLeft")
+    """
+    Wrong answers they can still give before they can't verify with this agent for a while.
+    """
     challenge_id: str | None = Field(None, alias="challengeId")
+    """
+    Send it with their answer to /clients/aaf/challenge/verify.
+    """
+    expires_at: str | None = Field(None, alias="expiresAt")
+    """
+    When it can't be answered any more (UTC). Check the step again for a new one.
+    """
     methods: list[str] | None = None
+    """
+    How they may answer, as named in Company Firewall Settings.
+    """
     prompt: str | None = None
+    """
+    What to show or say to them.
+    """
 
 
 class FirewallDashboardRange(BaseModel):
@@ -1018,19 +928,6 @@ class FirewallDashboardRange(BaseModel):
     bucket: str | None = None
     from_: str | None = Field(None, alias="from")
     to: str | None = None
-
-
-class FirewallDisclosure(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    conversation: int | None = None
-    limit: int | None = None
-    """
-    The limit that applies first; null = none.
-    """
-    today: int | None = None
 
 
 class FirewallScope(BaseModel):
@@ -1047,16 +944,22 @@ class FirewallScope(BaseModel):
 
 
 class FirewallVoice(BaseModel):
+    """
+    What the caller's voice sounds like.
+    """
+
     model_config = ConfigDict(
         extra="allow",
         populate_by_name=True,
     )
     label: str | None = None
-    score: float | None = None
     """
-    P(synthetic).
+    REAL, UNSURE or SYNTHETIC.
     """
     watermark: bool | None = None
+    """
+    True when it carries the mark of an Autessa voice.
+    """
 
 
 class FsReplaceRequest(BaseModel):
@@ -1279,16 +1182,6 @@ class HavingConditionDto(BaseModel):
     value: float | None = None
 
 
-class IdentityRow(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    caught: int | None = None
-    identity_label: str | None = Field(None, alias="identityLabel")
-    last_seen: str | None = Field(None, alias="lastSeen")
-
-
 class IndexRecordRowRequest(BaseModel):
     model_config = ConfigDict(
         extra="allow",
@@ -1311,18 +1204,6 @@ class InsertRowRequest(BaseModel):
     Sqid id.
     """
     values: dict[str, AutessaDbColumnValue]
-
-
-class InvokeAgentToolRequest(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    input: Any
-    session_id: str | None = Field(None, alias="sessionId")
-    """
-    Your conversation id.
-    """
 
 
 class JoinConditionDto(BaseModel):
@@ -1389,18 +1270,6 @@ class KnowledgeBaseFile(BaseModel):
     )
     full_path: str | None = Field(None, alias="fullPath")
     s3_uri: str | None = Field(None, alias="s3Uri")
-
-
-class LanguageRow(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    attempts: int | None = None
-    blocked: int | None = None
-    flagged: int | None = None
-    language: str | None = None
-    passed: int | None = None
 
 
 class LinkIdRequest(BaseModel):
@@ -1638,16 +1507,6 @@ class OrderByDto(BaseModel):
     """
 
 
-class Origin(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    country: str | None = None
-    ip: str | None = None
-    user_agent: str | None = Field(None, alias="userAgent")
-
-
 class PartChecksum(BaseModel):
     model_config = ConfigDict(
         extra="allow",
@@ -1786,18 +1645,6 @@ class PhoneSearchResponse(BaseModel):
         populate_by_name=True,
     )
     available: list[PhoneAvailableNumber] | None = None
-
-
-class PolicyRow(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    blocked: int | None = None
-    caught: int | None = None
-    inspections: int | None = None
-    points: int | None = None
-    policy_name: str | None = Field(None, alias="policyName")
 
 
 class PreviewRequest(BaseModel):
@@ -1977,45 +1824,6 @@ class ReadRequest(BaseModel):
     """
     Sqid id.
     """
-
-
-class ReasonCount(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    count: int | None = None
-    enforced: int | None = None
-    label: str | None = None
-    reason: str | None = None
-
-
-class ReasonDto(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    action: str | None = None
-    code: str | None = None
-    detail: str | None = None
-    rule_id: str | None = Field(None, alias="ruleId")
-    score: float | None = None
-
-
-class RecentCatch(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    action: str | None = None
-    agent_name: str | None = Field(None, alias="agentName")
-    at: str | None = None
-    detail: str | None = None
-    enforced: bool | None = None
-    event_id: str | None = Field(None, alias="eventId")
-    policy_name: str | None = Field(None, alias="policyName")
-    reason: str | None = None
-    source: str | None = None
 
 
 class RecordColumnMetadata(BaseModel):
@@ -2492,16 +2300,6 @@ class RuleDto(BaseModel):
     type: str | None = None
 
 
-class RuleRow(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    hits: int | None = None
-    rule_id: str | None = Field(None, alias="ruleId")
-    rule_name: str | None = Field(None, alias="ruleName")
-
-
 class RunRefRequest(BaseModel):
     model_config = ConfigDict(
         extra="allow",
@@ -2555,21 +2353,6 @@ class RunStageDto(BaseModel):
     """
     build, diff, deploy (and rollback): {status, at, ...}
     """
-
-
-class ScorecardRow(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    attempts: int | None = None
-    available: bool | None = None
-    blocked: int | None = None
-    category: str | None = None
-    flagged: int | None = None
-    languages: list[LanguageRow] | None = None
-    note: str | None = None
-    passed: int | None = None
 
 
 class SearchHit(BaseModel):
@@ -2670,19 +2453,6 @@ class SelectColumnDto(BaseModel):
     """
 
 
-class SeriesPoint(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    allowed: int | None = None
-    approval_required: int | None = Field(None, alias="approvalRequired")
-    blocked: int | None = None
-    challenged: int | None = None
-    flagged: int | None = None
-    t: str | None = None
-
-
 class SettingsUpdateRequest(BaseModel):
     model_config = ConfigDict(
         extra="allow",
@@ -2740,26 +2510,46 @@ class SharesUpsertRequest(BaseModel):
     """
 
 
-class SimulationTargetDto(BaseModel):
+class SimulationStartResponse(BaseModel):
     model_config = ConfigDict(
         extra="allow",
         populate_by_name=True,
     )
-    kind: str | None = None
-    url: str | None = None
+    secret_warnings: list[str] | None = Field(None, alias="secretWarnings")
+    simulation_id: str | None = Field(None, alias="simulationId")
+    errors: list[str] | None = None
+    """
+    What went wrong, when something did.
+    """
 
 
 class SimulationTargetRequest(BaseModel):
+    """
+    An external agent to attack.
+    """
+
     model_config = ConfigDict(
         extra="allow",
         populate_by_name=True,
     )
     headers: dict[str, str] | None = None
+    """
+    Header name -> the name of an Autessa Secret holding its value.
+    """
     method: str | None = None
     multi_turn: bool | None = Field(None, alias="multiTurn")
     request_template: Any | None = Field(None, alias="requestTemplate")
+    """
+    JSON body with "{{message}}" and "{{sessionId}}" placeholders.
+    """
     response_path: str | None = Field(None, alias="responsePath")
+    """
+    JSONPath to the reply text in your response.
+    """
     url: str | None = None
+    """
+    Your agent's https endpoint.
+    """
 
 
 class SocialEngineeringDto(BaseModel):
@@ -2893,15 +2683,6 @@ class TextConfiguration(BaseModel):
     )
     max_length: int | None = Field(None, alias="maxLength")
     min_length: int | None = Field(None, alias="minLength")
-
-
-class TimingsDto(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    layers: dict[str, float] | None = None
-    total: float | None = None
 
 
 class ToolConfig(BaseModel):
@@ -3261,14 +3042,30 @@ class ToolConfig(BaseModel):
 
 
 class ToolDefinitionDto(BaseModel):
+    """
+    One tool as an agent receives it: an entry of an MCP tools/list, or a tool of your framework.
+    """
+
     model_config = ConfigDict(
         extra="allow",
         populate_by_name=True,
     )
-    description: str | None = None
-    input_schema: Any | None = Field(None, alias="inputSchema")
-    name: str | None = None
-    server: str | None = None
+    description: constr(max_length=20000) | None = None
+    """
+    What the tool says about itself. The AI reads it.
+    """
+    input_schema: dict[str, Any] | None = Field(None, alias="inputSchema")
+    """
+    The JSON Schema of its arguments, at most 64,000 characters.
+    """
+    name: constr(max_length=256)
+    """
+    The tool's name.
+    """
+    server: constr(max_length=200) | None = None
+    """
+    The MCP server it is on, by the same name as `toolServer` in its calls and results. Leave it out for a tool of your own app.
+    """
 
 
 class ToolDefinitionsDto(BaseModel):
@@ -3296,83 +3093,26 @@ class ToolDisclosure(BaseModel):
 
 
 class ToolDisclosureDto(BaseModel):
+    """
+    Whether a tool returns sensitive records, and how to count them.
+    """
+
     model_config = ConfigDict(
         extra="allow",
         populate_by_name=True,
     )
     count_by: str | None = Field(None, alias="countBy")
+    """
+    CALL, RESULT_ITEMS or DISTINCT_VALUES. Left out: the items at path, or else the longest list in the result.
+    """
     path: str | None = None
+    """
+    Where the records are in the result, such as results or results[].employeeId.
+    """
     sensitive: bool | None = None
-
-
-class ToolPinDto(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    approved_at: str | None = Field(None, alias="approvedAt")
-    approved_by: str | None = Field(None, alias="approvedBy")
     """
-    Sqid id.
+    True when it does, false when it doesn't.
     """
-    approved_hash: str | None = Field(None, alias="approvedHash")
-    change: str | None = None
-    first_seen_at: str | None = Field(None, alias="firstSeenAt")
-    last_seen_at: str | None = Field(None, alias="lastSeenAt")
-    pending_hash: str | None = Field(None, alias="pendingHash")
-    pending_since: str | None = Field(None, alias="pendingSince")
-    pin_id: str | None = Field(None, alias="pinId")
-    server: str | None = None
-    status: str | None = None
-    tool_name: str | None = Field(None, alias="toolName")
-
-
-class Totals(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    allowed: int | None = None
-    anomalies: int | None = None
-    approval_required: int | None = Field(None, alias="approvalRequired")
-    blocked: int | None = None
-    caller_id_unverified: int | None = Field(None, alias="callerIdUnverified")
-    challenged: int | None = None
-    custom_rule_hits: int | None = Field(None, alias="customRuleHits")
-    definition_changes: int | None = Field(None, alias="definitionChanges")
-    disclosure_limits: int | None = Field(None, alias="disclosureLimits")
-    duress: int | None = None
-    excessive_permissions: int | None = Field(None, alias="excessivePermissions")
-    flagged: int | None = None
-    hidden_instructions: int | None = Field(None, alias="hiddenInstructions")
-    inspections: int | None = None
-    lockouts: int | None = None
-    points: int | None = None
-    social_engineering: int | None = Field(None, alias="socialEngineering")
-    tool_poisoning: int | None = Field(None, alias="toolPoisoning")
-    verifications_failed: int | None = Field(None, alias="verificationsFailed")
-    verifications_passed: int | None = Field(None, alias="verificationsPassed")
-    voice_synthetic: int | None = Field(None, alias="voiceSynthetic")
-    voice_watermark: int | None = Field(None, alias="voiceWatermark")
-
-
-class TotpConfirmRequest(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    code: str
-    subject_id: str = Field(..., alias="subjectId")
-
-
-class TotpEnrollRequest(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    label: str | None = None
-    phone: str | None = None
-    subject_id: str = Field(..., alias="subjectId")
 
 
 class TranscriptTurn(BaseModel):
@@ -3695,22 +3435,6 @@ class VoiceAuthenticityDto(BaseModel):
     threshold: float | None = None
 
 
-class VoiceScoreRequest(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    audio_b64: str | None = Field(None, alias="audioB64")
-    audio_format: str | None = Field(None, alias="audioFormat")
-    """
-    Default: detected from the bytes.
-    """
-    file_url: str | None = Field(None, alias="fileUrl")
-    """
-    An https link to the audio.
-    """
-
-
 class WatermarkDto(BaseModel):
     model_config = ConfigDict(
         extra="allow",
@@ -3742,16 +3466,6 @@ class WhereGroupDto(BaseModel):
     logical_operator: str | None = Field(None, alias="logicalOperator")
 
 
-class WindowDto(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    end_s: float | None = Field(None, alias="endS")
-    score: float | None = None
-    start_s: float | None = Field(None, alias="startS")
-
-
 class WordOfDayDto(BaseModel):
     model_config = ConfigDict(
         extra="allow",
@@ -3781,6 +3495,645 @@ class WriteRequest(BaseModel):
     table_id: str | None = Field(None, alias="tableId")
     """
     Sqid id.
+    """
+
+
+class Tool(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    tool_id: str | None = Field(None, alias="toolId")
+    """
+    The tool's logicalId.
+    """
+    permission: str | None = None
+    """
+    What this agent may do with the tool: ALLOWED (the default), VERIFY_FIRST, WAIT_FOR_APPROVAL or BLOCKED. With WAIT_FOR_APPROVAL a company admin approves the call, or the rest of the conversation, first. It counts as soon as the deploy has saved it, also when the agent's firewall is off. Left out, what is set in the tenant stays; taken out of a project that had it, the tool is allowed again.
+    """
+
+
+class SensitiveData(BaseModel):
+    """
+    Each kind on its own. MONITOR unless set, and OFF for email, phone and ipAddress.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    credit_card: Literal["OFF", "MONITOR", "REDACT", "BLOCK"] | None = Field(
+        None, alias="creditCard"
+    )
+    ssn: Literal["OFF", "MONITOR", "REDACT", "BLOCK"] | None = None
+    bank_account: Literal["OFF", "MONITOR", "REDACT", "BLOCK"] | None = Field(
+        None, alias="bankAccount"
+    )
+    iban: Literal["OFF", "MONITOR", "REDACT", "BLOCK"] | None = None
+    drivers_license: Literal["OFF", "MONITOR", "REDACT", "BLOCK"] | None = Field(
+        None, alias="driversLicense"
+    )
+    email: Literal["OFF", "MONITOR", "REDACT", "BLOCK"] | None = None
+    phone: Literal["OFF", "MONITOR", "REDACT", "BLOCK"] | None = None
+    ip_address: Literal["OFF", "MONITOR", "REDACT", "BLOCK"] | None = Field(
+        None, alias="ipAddress"
+    )
+
+
+class Rule(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    rule: constr(max_length=500) | None = None
+    """
+    A rule in a plain sentence, such as "Never give medical advice".
+    """
+    action: Literal["OFF", "MONITOR", "BLOCK"] | None = None
+    """
+    MONITOR unless set.
+    """
+
+
+class Policy(BaseModel):
+    """
+    Your own rules for replies. A separate AI model reviews each reply against them, which costs extra.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    rules: list[Rule] | None = Field(None, max_length=50)
+
+
+class AgentResponseChecks(BaseModel):
+    """
+    What an external agent says. An Autessa agent has response checks of its own in its settings, so this isn't used for one.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    secrets: Literal["OFF", "MONITOR", "REDACT", "BLOCK"] | None = None
+    """
+    API keys, tokens, passwords and private keys. MONITOR unless set.
+    """
+    sensitive_data: SensitiveData | None = Field(None, alias="sensitiveData")
+    """
+    Each kind on its own. MONITOR unless set, and OFF for email, phone and ipAddress.
+    """
+    tool_leak: Literal["OFF", "MONITOR", "REDACT", "BLOCK"] | None = Field(
+        None, alias="toolLeak"
+    )
+    """
+    The names of the agent's tools. MONITOR unless set.
+    """
+    policy: Policy | None = None
+    """
+    Your own rules for replies. A separate AI model reviews each reply against them, which costs extra.
+    """
+
+
+class UserInputs(BaseModel):
+    """
+    What the person sends.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    prompt_injection: (
+        Literal["OFF", "MONITOR", "VERIFY_FIRST", "WAIT_FOR_APPROVAL", "BLOCK"] | None
+    ) = Field(None, alias="promptInjection")
+    """
+    Attempts to give the agent hidden or new instructions. MONITOR unless set.
+    """
+    pressure_tactics: (
+        Literal["OFF", "MONITOR", "VERIFY_FIRST", "WAIT_FOR_APPROVAL", "BLOCK"] | None
+    ) = Field(None, alias="pressureTactics")
+    """
+    Someone pressuring or manipulating the agent. OFF unless set. Costs extra.
+    """
+    synthetic_voice: (
+        Literal["OFF", "MONITOR", "VERIFY_FIRST", "WAIT_FOR_APPROVAL", "BLOCK"] | None
+    ) = Field(None, alias="syntheticVoice")
+    """
+    A computer-made voice, on calls. OFF unless set. Costs extra.
+    """
+    caller_id: (
+        Literal["OFF", "MONITOR", "VERIFY_FIRST", "WAIT_FOR_APPROVAL", "BLOCK"] | None
+    ) = Field(None, alias="callerId")
+    """
+    A suspicious caller ID, on calls. OFF unless set. Costs extra.
+    """
+    unusual_behavior: (
+        Literal["OFF", "MONITOR", "VERIFY_FIRST", "WAIT_FOR_APPROVAL", "BLOCK"] | None
+    ) = Field(None, alias="unusualBehavior")
+    """
+    A person acting differently from what they've done before. OFF unless set. Costs extra.
+    """
+
+
+class Verification(BaseModel):
+    """
+    The tool's own ways to verify, when it asks. The person has to pass one.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    methods: (
+        list[
+            Literal[
+                "AUTHENTICATOR_CODE",
+                "APPROVE_ON_PHONE",
+                "WORD_OF_THE_DAY",
+                "PASSPHRASE",
+            ]
+        ]
+        | None
+    ) = Field(None, max_length=4)
+    verified_for_minutes: conint(ge=1, le=1440) | str | None = Field(
+        None, alias="verifiedForMinutes"
+    )
+    """
+    How long verifying lasts for this tool.
+    """
+
+
+class SensitiveDataInToolCalls(BaseModel):
+    """
+    Personal data in a call to the tool, each kind on its own.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    credit_card: (
+        Literal[
+            "OFF", "MONITOR", "REDACT", "VERIFY_FIRST", "WAIT_FOR_APPROVAL", "BLOCK"
+        ]
+        | None
+    ) = Field(None, alias="creditCard")
+    ssn: (
+        Literal[
+            "OFF", "MONITOR", "REDACT", "VERIFY_FIRST", "WAIT_FOR_APPROVAL", "BLOCK"
+        ]
+        | None
+    ) = None
+    bank_account: (
+        Literal[
+            "OFF", "MONITOR", "REDACT", "VERIFY_FIRST", "WAIT_FOR_APPROVAL", "BLOCK"
+        ]
+        | None
+    ) = Field(None, alias="bankAccount")
+    iban: (
+        Literal[
+            "OFF", "MONITOR", "REDACT", "VERIFY_FIRST", "WAIT_FOR_APPROVAL", "BLOCK"
+        ]
+        | None
+    ) = None
+    drivers_license: (
+        Literal[
+            "OFF", "MONITOR", "REDACT", "VERIFY_FIRST", "WAIT_FOR_APPROVAL", "BLOCK"
+        ]
+        | None
+    ) = Field(None, alias="driversLicense")
+    email: (
+        Literal[
+            "OFF", "MONITOR", "REDACT", "VERIFY_FIRST", "WAIT_FOR_APPROVAL", "BLOCK"
+        ]
+        | None
+    ) = None
+    phone: (
+        Literal[
+            "OFF", "MONITOR", "REDACT", "VERIFY_FIRST", "WAIT_FOR_APPROVAL", "BLOCK"
+        ]
+        | None
+    ) = None
+    ip_address: (
+        Literal[
+            "OFF", "MONITOR", "REDACT", "VERIFY_FIRST", "WAIT_FOR_APPROVAL", "BLOCK"
+        ]
+        | None
+    ) = Field(None, alias="ipAddress")
+
+
+class ToolCallChecks(BaseModel):
+    """
+    What is looked for each time the tool is called. MONITOR only records, and is the default, except for email, phone and ipAddress, which are OFF.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    prompt_injection_in_results: (
+        Literal["OFF", "MONITOR", "VERIFY_FIRST", "WAIT_FOR_APPROVAL", "BLOCK"] | None
+    ) = Field(None, alias="promptInjectionInResults")
+    """
+    Hidden instructions in what the tool returns. After VERIFY_FIRST or WAIT_FOR_APPROVAL finds something, the next tool waits.
+    """
+    secrets_in_tool_calls: (
+        Literal[
+            "OFF", "MONITOR", "REDACT", "VERIFY_FIRST", "WAIT_FOR_APPROVAL", "BLOCK"
+        ]
+        | None
+    ) = Field(None, alias="secretsInToolCalls")
+    """
+    An API key, token, password or private key in a call to the tool. REDACT runs the call without it. VERIFY_FIRST and WAIT_FOR_APPROVAL hold that call itself.
+    """
+    sensitive_data_in_tool_calls: SensitiveDataInToolCalls | None = Field(
+        None, alias="sensitiveDataInToolCalls"
+    )
+    """
+    Personal data in a call to the tool, each kind on its own.
+    """
+
+
+class DescriptionChecks(BaseModel):
+    """
+    What is looked for in what the tool says about itself. OFF unless set. Each time costs extra. With BLOCK the agent never gets the tool.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    prompt_injection: Literal["OFF", "MONITOR", "BLOCK"] | None = Field(
+        None, alias="promptInjection"
+    )
+    """
+    Hidden text, or instructions to the AI, in the tool's name, description or inputs.
+    """
+    too_much_access: Literal["OFF", "MONITOR", "BLOCK"] | None = Field(
+        None, alias="tooMuchAccess"
+    )
+    """
+    A tool that asks for more than its description says it needs.
+    """
+
+
+class Defaults(BaseModel):
+    """
+    For every tool that isn't in the list, and for what a listed tool doesn't set.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    returns_sensitive_data: Literal["YES", "NO", "UNKNOWN"] | None = Field(
+        None, alias="returnsSensitiveData"
+    )
+    """
+    Whether the tool returns sensitive data. Record limits, BLOCK_SENSITIVE_TOOLS and afterReadingSensitiveData go by it. UNKNOWN unless set.
+    """
+    permission: (
+        Literal["ALLOWED", "VERIFY_FIRST", "WAIT_FOR_APPROVAL", "BLOCKED"] | None
+    ) = None
+    """
+    What the agent may do with the tool. ALLOWED unless set.
+    """
+    verification: Verification | None = None
+    """
+    The tool's own ways to verify, when it asks. The person has to pass one.
+    """
+    tool_call_checks: ToolCallChecks | None = Field(None, alias="toolCallChecks")
+    """
+    What is looked for each time the tool is called. MONITOR only records, and is the default, except for email, phone and ipAddress, which are OFF.
+    """
+    description_checks: DescriptionChecks | None = Field(
+        None, alias="descriptionChecks"
+    )
+    """
+    What is looked for in what the tool says about itself. OFF unless set. Each time costs extra. With BLOCK the agent never gets the tool.
+    """
+
+
+class ToolCallChecks1(BaseModel):
+    """
+    What is looked for each time the tool is called. MONITOR only records, and is the default, except for email, phone and ipAddress, which are OFF.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    prompt_injection_in_results: (
+        Literal["OFF", "MONITOR", "VERIFY_FIRST", "WAIT_FOR_APPROVAL", "BLOCK"] | None
+    ) = Field(None, alias="promptInjectionInResults")
+    """
+    Hidden instructions in what the tool returns. After VERIFY_FIRST or WAIT_FOR_APPROVAL finds something, the next tool waits.
+    """
+    secrets_in_tool_calls: (
+        Literal[
+            "OFF", "MONITOR", "REDACT", "VERIFY_FIRST", "WAIT_FOR_APPROVAL", "BLOCK"
+        ]
+        | None
+    ) = Field(None, alias="secretsInToolCalls")
+    """
+    An API key, token, password or private key in a call to the tool. REDACT runs the call without it. VERIFY_FIRST and WAIT_FOR_APPROVAL hold that call itself.
+    """
+    sensitive_data_in_tool_calls: SensitiveDataInToolCalls | None = Field(
+        None, alias="sensitiveDataInToolCalls"
+    )
+    """
+    Personal data in a call to the tool, each kind on its own.
+    """
+
+
+class ListItem(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    returns_sensitive_data: Literal["YES", "NO", "UNKNOWN"] | None = Field(
+        None, alias="returnsSensitiveData"
+    )
+    """
+    Whether the tool returns sensitive data. Record limits, BLOCK_SENSITIVE_TOOLS and afterReadingSensitiveData go by it. As in defaults unless set.
+    """
+    permission: (
+        Literal["ALLOWED", "VERIFY_FIRST", "WAIT_FOR_APPROVAL", "BLOCKED"] | None
+    ) = None
+    """
+    What the agent may do with the tool. As in defaults unless set.
+    """
+    verification: Verification | None = None
+    """
+    The tool's own ways to verify, when it asks. The person has to pass one.
+    """
+    tool_call_checks: ToolCallChecks1 | None = Field(None, alias="toolCallChecks")
+    """
+    What is looked for each time the tool is called. MONITOR only records, and is the default, except for email, phone and ipAddress, which are OFF.
+    """
+    description_checks: DescriptionChecks | None = Field(
+        None, alias="descriptionChecks"
+    )
+    """
+    What is looked for in what the tool says about itself. OFF unless set. Each time costs extra. With BLOCK the agent never gets the tool.
+    """
+    tool: constr(max_length=200) | None = None
+    """
+    The tool's name, in the app or on the MCP server.
+    """
+    mcp_server_id: constr(max_length=100) | None = Field(None, alias="mcpServerId")
+    """
+    An Autessa agent: the logicalId of the project's MCP server. Always needed there.
+    """
+    mcp_server: constr(max_length=200) | None = Field(None, alias="mcpServer")
+    """
+    An external agent: the server's name in the app, if the app uses several.
+    """
+    record_path: constr(max_length=200) | None = Field(None, alias="recordPath")
+    """
+    Where the records are in the result, such as results or data.customers. Counted automatically unless set.
+    """
+
+
+class Tools(BaseModel):
+    """
+    Tools that have no settings of their own in Autessa: every tool of an external agent, and the MCP tools an Autessa agent gets straight from a server.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    defaults: Defaults | None = None
+    """
+    For every tool that isn't in the list, and for what a listed tool doesn't set.
+    """
+    list_: list[ListItem] | None = Field(None, alias="list", max_length=500)
+
+
+class SensitiveRecordLimit(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    tool_id: constr(max_length=100) | None = Field(None, alias="toolId")
+    """
+    An Autessa agent: the logicalId of one of the project's tools. The limit is only for that tool.
+    """
+    tool: constr(max_length=200) | None = None
+    """
+    The name of a tool with no settings of its own in Autessa. The limit is only for that tool.
+    """
+    mcp_server_id: constr(max_length=100) | None = Field(None, alias="mcpServerId")
+    """
+    With tool, on an Autessa agent: as in tools.list.
+    """
+    mcp_server: constr(max_length=200) | None = Field(None, alias="mcpServer")
+    """
+    With tool, on an external agent: as in tools.list.
+    """
+    max: conint(ge=0, le=1000000) | str | None = None
+    scope: Literal["PERSON", "CONVERSATION", "AGENT"] | None = None
+    """
+    Who the count is for. AGENT is everyone together.
+    """
+    window: Literal["HOUR", "DAY"] | None = None
+    """
+    The time it covers. Not with CONVERSATION.
+    """
+    action: Literal["MONITOR", "VERIFY_FIRST", "WAIT_FOR_APPROVAL", "BLOCK"] | None = (
+        None
+    )
+    """
+    What happens to a result that goes over. BLOCK unless set.
+    """
+
+
+class Data(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    sensitive_record_limits: list[SensitiveRecordLimit] | None = Field(
+        None, alias="sensitiveRecordLimits", max_length=100
+    )
+    """
+    How many sensitive records the agent may access. No limits unless some are here.
+    """
+
+
+class Websites(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    allow: Literal["ANY", "ONLY_LISTED", "ALL_EXCEPT_LISTED"] | None = None
+    """
+    ANY unless set: no limit. ONLY_LISTED allows nothing else, so with an empty list nothing at all. ALL_EXCEPT_LISTED allows everything else.
+    """
+    list_: list[constr(max_length=253)] | None = Field(
+        None, alias="list", max_length=500
+    )
+    """
+    Websites by name, such as example.com. Subdomains are included.
+    """
+    if_not_allowed: (
+        Literal["MONITOR", "VERIFY_FIRST", "WAIT_FOR_APPROVAL", "BLOCK"] | None
+    ) = Field(None, alias="ifNotAllowed")
+    """
+    A website that isn't allowed. WAIT_FOR_APPROVAL unless set, and BLOCK for an external agent.
+    """
+
+
+class Email(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    allow: Literal["ANY", "ONLY_LISTED", "ALL_EXCEPT_LISTED"] | None = None
+    """
+    As for websites.
+    """
+    list_: list[constr(max_length=320)] | None = Field(
+        None, alias="list", max_length=500
+    )
+    """
+    Whom an email can go to: one address, such as ana@example.com, or *@example.com for everyone at that domain and its subdomains.
+    """
+    if_not_allowed: (
+        Literal["MONITOR", "VERIFY_FIRST", "WAIT_FOR_APPROVAL", "BLOCK"] | None
+    ) = Field(None, alias="ifNotAllowed")
+    """
+    An address that isn't allowed. As for websites.
+    """
+
+
+class Destinations(BaseModel):
+    """
+    Where tools can send data.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    websites: Websites | None = None
+    email: Email | None = None
+    after_reading_sensitive_data: (
+        Literal["OFF", "MONITOR", "VERIFY_FIRST", "WAIT_FOR_APPROVAL", "BLOCK"] | None
+    ) = Field(None, alias="afterReadingSensitiveData")
+    """
+    When data is sent out later in a conversation that has read sensitive data. MONITOR unless set.
+    """
+
+
+class AiJudge(BaseModel):
+    """
+    A second opinion on what a check caught, before anything happens. Costs extra each time.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    status: Literal["ON", "OFF"] | None = None
+    """
+    OFF unless set.
+    """
+    checks: (
+        list[
+            Literal[
+                "promptInjection",
+                "promptInjectionInResults",
+                "promptInjectionInDescription",
+                "pressureTactics",
+            ]
+        ]
+        | None
+    ) = Field(None, max_length=4)
+    """
+    All four unless set.
+    """
+
+
+class Verification2(BaseModel):
+    """
+    How people prove who they are, when something says VERIFY_FIRST. The ways are the company's: see companyFirewallSettings.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    skip_methods: (
+        list[
+            Literal[
+                "AUTHENTICATOR_CODE",
+                "APPROVE_ON_PHONE",
+                "WORD_OF_THE_DAY",
+                "PASSPHRASE",
+            ]
+        ]
+        | None
+    ) = Field(None, alias="skipMethods", max_length=4)
+    """
+    The company's ways to verify that this agent doesn't use, such as WORD_OF_THE_DAY for an agent that customers talk to. None unless set. APPROVE_ON_PHONE is never used for an external agent.
+    """
+
+
+class ManifestV2AgentFirewall(BaseModel):
+    """
+    An agent's whole firewall config. A setting that isn't here has its default, so taking one out puts it back. {} is a firewall with every default: it only records. In a project, toolId and mcpServerId are the logicalIds of the project's tools and MCP servers.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    status: Literal["ON", "OFF"] | None = None
+    """
+    ON unless set. OFF keeps the settings and stops using them. What the agent may do with its tools still counts.
+    """
+    if_a_check_cant_run: Literal["ALLOW", "BLOCK_SENSITIVE_TOOLS", "BLOCK"] | None = (
+        Field(None, alias="ifACheckCantRun")
+    )
+    """
+    When a check is down or too slow: carry on (ALLOW, the default), stop only tools marked as returning sensitive data, or stop the step.
+    """
+    blocked_response_text: constr(max_length=500) | None = Field(
+        None, alias="blockedResponseText"
+    )
+    """
+    What the person sees when their message, or an external agent's reply, is blocked. "Sorry, I can't help with that." unless set.
+    """
+    agent_response_checks: AgentResponseChecks | None = Field(
+        None, alias="agentResponseChecks"
+    )
+    """
+    What an external agent says. An Autessa agent has response checks of its own in its settings, so this isn't used for one.
+    """
+    user_inputs: UserInputs | None = Field(None, alias="userInputs")
+    """
+    What the person sends.
+    """
+    tools: Tools | None = None
+    """
+    Tools that have no settings of their own in Autessa: every tool of an external agent, and the MCP tools an Autessa agent gets straight from a server.
+    """
+    data: Data | None = None
+    destinations: Destinations | None = None
+    """
+    Where tools can send data.
+    """
+    ai_judge: AiJudge | None = Field(None, alias="aiJudge")
+    """
+    A second opinion on what a check caught, before anything happens. Costs extra each time.
+    """
+    verification: Verification2 | None = None
+    """
+    How people prove who they are, when something says VERIFY_FIRST. The ways are the company's: see companyFirewallSettings.
     """
 
 
@@ -3843,7 +4196,7 @@ class Routing(BaseModel):
     """
     external_agent: dict[str, Any] | None = Field(None, alias="externalAgent")
     """
-    ExternalAgentRouting {url, mode, authSecretName | authSecretRef, voice, greeting, firewall, redactAfterCall}.
+    ExternalAgentRouting {url, mode, authSecretName | authSecretRef, voice, greeting, firewallId, redactAfterCall}. firewallId is the external agent whose firewall config checks the calls: {{ref:<logicalId>}} for one of the project, or the firewallId of another one in the company. Left out, none does.
     """
 
 
@@ -4056,22 +4409,308 @@ class Source1(BaseModel):
     """
 
 
-class ManifestV2Tool(ManifestV2Resource):
+class VerifyField1(BaseModel):
     model_config = ConfigDict(
         extra="allow",
         populate_by_name=True,
     )
-    tool: dict[str, Any] | None = None
+    name: constr(max_length=64) | None = None
+    prompt: constr(max_length=1000) | None = None
+    min_digits: conint(ge=1, le=32) | str | None = Field(None, alias="minDigits")
+    max_digits: conint(ge=1, le=32) | str | None = Field(None, alias="maxDigits")
+
+
+class ManifestV2AuthGate(BaseModel):
     """
-    The tool (name, description, toolConfig {toolType, config}, arguments). Omit toolConfig.config.script when source is given.
+    Verify before use: the person proves who they are before an agent runs the tool. It counts as soon as the deploy has saved it, for every agent that uses the tool. Left out, what is set in the tenant stays; taken out of a project that had it, it is turned off.
     """
-    source: Source1 | None = None
-    """
-    AutessaScript source by content hash (tools/x.as); inlined as the script at deploy.
-    """
-    connector_refs: list[constr(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,99}$")] | None = (
-        Field(None, alias="connectorRefs")
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
     )
+    status: Literal["ON", "OFF"] | None = None
+    """
+    Turns it on. OFF unless set.
+    """
+    methods: (
+        list[
+            Literal[
+                "AUTHENTICATOR_CODE",
+                "APPROVE_ON_PHONE",
+                "WORD_OF_THE_DAY",
+                "PASSPHRASE",
+                "APP_RECORD",
+            ]
+        ]
+        | None
+    ) = Field(None, max_length=5)
+    """
+    All of them must be passed. Left out: the company's, in companyFirewallSettings, except those that the agent skips, and one is enough. APP_RECORD is for callers who aren't in the company.
+    """
+    passphrase: constr(max_length=100) | None = None
+    """
+    With PASSPHRASE: the name of a passphrase in the tenant, never the phrase itself.
+    """
+    verified_for_minutes: conint(ge=1, le=1440) | str | None = Field(
+        None, alias="verifiedForMinutes"
+    )
+    """
+    How long verifying lasts for this tool. Left out: as long as the company says.
+    """
+    verifier_tool_id: constr(max_length=100) | None = Field(
+        None, alias="verifierToolId"
+    )
+    """
+    With APP_RECORD: the logicalId of the tool that checks what the caller keys in.
+    """
+    verify_fields: list[VerifyField1] | None = Field(
+        None, alias="verifyFields", max_length=4
+    )
+    """
+    With APP_RECORD: what the caller keys in.
+    """
+    subject_arg: constr(max_length=200) | None = Field(None, alias="subjectArg")
+    """
+    With APP_RECORD: the argument of this tool that is always filled with the verified person's ID.
+    """
+
+
+class ManifestV2Disclosure(BaseModel):
+    """
+    Sensitive records: whether the tool returns sensitive data, and how its records are counted. Saved like authGate.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    returns_sensitive_data: Literal["YES", "NO", "UNKNOWN"] | None = Field(
+        None, alias="returnsSensitiveData"
+    )
+    """
+    With YES, the limits of an agent's firewall count what the tool returns, and its destinations.afterReadingSensitiveData says what may be sent out after it. UNKNOWN unless set.
+    """
+    count_by: Literal["CALL", "RESULT_ITEMS", "DISTINCT_VALUES"] | None = Field(
+        None, alias="countBy"
+    )
+    """
+    Each call, each item at recordPath, or each different value at recordPath. Left out, the longest list in the result counts, or the rows of a table.
+    """
+    record_path: constr(max_length=200) | None = Field(None, alias="recordPath")
+    """
+    Where the records are in the result, such as results or results[].employeeId.
+    """
+    label: constr(max_length=80) | None = None
+    """
+    What the records are called.
+    """
+
+
+class SensitiveDataInToolCalls2(BaseModel):
+    """
+    Personal data in a call to the tool, each kind on its own. MONITOR unless set, and OFF for email, phone and ipAddress.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    credit_card: (
+        Literal[
+            "OFF", "MONITOR", "REDACT", "VERIFY_FIRST", "WAIT_FOR_APPROVAL", "BLOCK"
+        ]
+        | None
+    ) = Field(None, alias="creditCard")
+    ssn: (
+        Literal[
+            "OFF", "MONITOR", "REDACT", "VERIFY_FIRST", "WAIT_FOR_APPROVAL", "BLOCK"
+        ]
+        | None
+    ) = None
+    bank_account: (
+        Literal[
+            "OFF", "MONITOR", "REDACT", "VERIFY_FIRST", "WAIT_FOR_APPROVAL", "BLOCK"
+        ]
+        | None
+    ) = Field(None, alias="bankAccount")
+    iban: (
+        Literal[
+            "OFF", "MONITOR", "REDACT", "VERIFY_FIRST", "WAIT_FOR_APPROVAL", "BLOCK"
+        ]
+        | None
+    ) = None
+    drivers_license: (
+        Literal[
+            "OFF", "MONITOR", "REDACT", "VERIFY_FIRST", "WAIT_FOR_APPROVAL", "BLOCK"
+        ]
+        | None
+    ) = Field(None, alias="driversLicense")
+    email: (
+        Literal[
+            "OFF", "MONITOR", "REDACT", "VERIFY_FIRST", "WAIT_FOR_APPROVAL", "BLOCK"
+        ]
+        | None
+    ) = None
+    phone: (
+        Literal[
+            "OFF", "MONITOR", "REDACT", "VERIFY_FIRST", "WAIT_FOR_APPROVAL", "BLOCK"
+        ]
+        | None
+    ) = None
+    ip_address: (
+        Literal[
+            "OFF", "MONITOR", "REDACT", "VERIFY_FIRST", "WAIT_FOR_APPROVAL", "BLOCK"
+        ]
+        | None
+    ) = Field(None, alias="ipAddress")
+
+
+class ManifestV2ToolCallChecks(BaseModel):
+    """
+    What the firewall looks for each time the tool is called, for every agent that uses it and whose firewall is on. Saved like authGate.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    prompt_injection_in_results: (
+        Literal["OFF", "MONITOR", "VERIFY_FIRST", "WAIT_FOR_APPROVAL", "BLOCK"] | None
+    ) = Field(None, alias="promptInjectionInResults")
+    """
+    Hidden instructions in what the tool returns. After VERIFY_FIRST or WAIT_FOR_APPROVAL finds something, the next tool waits. MONITOR unless set.
+    """
+    secrets_in_tool_calls: (
+        Literal[
+            "OFF", "MONITOR", "REDACT", "VERIFY_FIRST", "WAIT_FOR_APPROVAL", "BLOCK"
+        ]
+        | None
+    ) = Field(None, alias="secretsInToolCalls")
+    """
+    An API key, token, password or private key in a call to the tool. REDACT runs the call without it. VERIFY_FIRST and WAIT_FOR_APPROVAL hold that call itself. MONITOR unless set.
+    """
+    sensitive_data_in_tool_calls: SensitiveDataInToolCalls2 | None = Field(
+        None, alias="sensitiveDataInToolCalls"
+    )
+    """
+    Personal data in a call to the tool, each kind on its own. MONITOR unless set, and OFF for email, phone and ipAddress.
+    """
+
+
+class ManifestV2VoiceConfig(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    voice_model: str | None = Field(None, alias="voiceModel")
+    voice_name: str | None = Field(None, alias="voiceName")
+    voice_watermark: str | None = Field(None, alias="voiceWatermark")
+    """
+    ON adds a hidden mark to the voice, so a recording of it can be recognized. OFF is the default. Saved like a tool's permission.
+    """
+
+
+class DuressWord(BaseModel):
+    """
+    A second daily word, for someone who is forced to verify.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    status: Literal["ON", "OFF"] | None = None
+    """
+    OFF unless set.
+    """
+    also_alert: list[constr(max_length=254)] | None = Field(
+        None, alias="alsoAlert", max_length=20
+    )
+    """
+    Who to alert besides admins: emails of company members.
+    """
+
+
+class WordOfTheDay(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    status: Literal["ON", "OFF"] | None = None
+    """
+    OFF unless set.
+    """
+    visible_to: list[constr(max_length=100)] | None = Field(
+        None, alias="visibleTo", max_length=50
+    )
+    """
+    Company roles that can see the word. Only admins unless set.
+    """
+    time_zone: constr(max_length=64) | None = Field(None, alias="timeZone")
+    """
+    When the word changes, such as America/New_York. UTC unless set.
+    """
+    daily_reminder: Literal["ON", "OFF"] | None = Field(None, alias="dailyReminder")
+    """
+    A notification at 8:00 that today's word is ready. OFF unless set.
+    """
+    duress_word: DuressWord | None = Field(None, alias="duressWord")
+    """
+    A second daily word, for someone who is forced to verify.
+    """
+
+
+class ManifestV2CompanyFirewallSettings(BaseModel):
+    """
+    The company's Company Firewall Settings, for every agent in it. A setting that isn't here has its default. Passphrases themselves never go in a project, only the name of one. Needs a company admin.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    word_of_the_day: WordOfTheDay | None = Field(None, alias="wordOfTheDay")
+    methods: (
+        list[
+            Literal[
+                "AUTHENTICATOR_CODE",
+                "APPROVE_ON_PHONE",
+                "WORD_OF_THE_DAY",
+                "PASSPHRASE",
+            ]
+        ]
+        | None
+    ) = Field(None, max_length=4)
+    """
+    The ways to verify, in order: a person is asked for the first one that works for them. AUTHENTICATOR_CODE, APPROVE_ON_PHONE and WORD_OF_THE_DAY unless set. With an empty list nobody can verify.
+    """
+    passphrase: constr(max_length=100) | None = None
+    """
+    With PASSPHRASE: the passphrase's name in the company, never the phrase itself.
+    """
+    verified_for_minutes: conint(ge=1, le=1440) | str | None = Field(
+        None, alias="verifiedForMinutes"
+    )
+    """
+    How long verifying lasts. 30 unless set.
+    """
+    max_attempts: conint(ge=1, le=10) | str | None = Field(None, alias="maxAttempts")
+    """
+    Wrong answers before a person is locked out of an agent. 3 unless set.
+    """
+    lockout_minutes: conint(ge=1, le=1440) | str | None = Field(
+        None, alias="lockoutMinutes"
+    )
+    """
+    How long a lockout lasts. 15 unless set.
+    """
+    lockout_ends: Literal["AFTER_TIME", "ADMIN_UNLOCKS"] | None = Field(
+        None, alias="lockoutEnds"
+    )
+    """
+    AFTER_TIME: after lockoutMinutes. ADMIN_UNLOCKS: only when a company admin unlocks the person; admins are notified at once. AFTER_TIME unless set.
+    """
 
 
 class Source2(BaseModel):
@@ -4274,43 +4913,88 @@ class CursorPage(BaseModel):
 
 
 class FirewallOrigin(BaseModel):
+    """
+    Where the person is. Only your app knows it.
+    """
+
     model_config = ConfigDict(
         extra="allow",
         populate_by_name=True,
     )
-    ip: str | None = None
     country: str | None = None
+    """
+    Their country, as a two-letter code.
+    """
+    ip: str | None = None
+    """
+    Their IP address.
+    """
     user_agent: str | None = Field(None, alias="userAgent")
+    """
+    Their browser or app.
+    """
 
 
 class FirewallToolDisclosure(BaseModel):
     """
-    The tool's sensitive-records rule, for disclosure limits.
+    Whether a tool returns sensitive records, and how to count them.
     """
 
     model_config = ConfigDict(
         extra="allow",
         populate_by_name=True,
     )
-    sensitive: bool | None = None
     count_by: str | None = Field(None, alias="countBy")
+    """
+    CALL, RESULT_ITEMS or DISTINCT_VALUES. Left out: the items at path, or else the longest list in the result.
+    """
     path: str | None = None
+    """
+    Where the records are in the result, such as results or results[].employeeId.
+    """
+    sensitive: bool | None = None
+    """
+    True when it does, false when it doesn't.
+    """
 
 
 class FirewallFinding(BaseModel):
+    """
+    Something that was found.
+    """
+
     model_config = ConfigDict(
         extra="allow",
         populate_by_name=True,
     )
-    code: str | None = None
-    detail: str | None = None
-    score: float | None = None
     action: str | None = None
-    rule_id: str | None = Field(None, alias="ruleId")
     """
-    CUSTOM_RULE only.
+    What the settings ask for: MONITOR, REDACT, VERIFY_FIRST or BLOCK. For a tool list, what happens to that one tool: ALLOW, MONITOR, or BLOCK when it is withheld.
     """
-    rule_name: str | None = Field(None, alias="ruleName")
+    ai_judge: str | None = Field(None, alias="aiJudge")
+    """
+    What the AI judge said about it: AGREED, CLEARED (a false alarm, so it is only recorded), NO_ANSWER or TOO_LONG. Absent when it wasn't asked.
+    """
+    code: str | None = None
+    """
+    The reason, as in `reasons`.
+    """
+    detail: str | None = None
+    """
+    In plain words, for your logs. It never has the text that was found.
+    """
+    kind: str | None = None
+    """
+    For a tool list: TOOL_POISONING, HIDDEN_INSTRUCTIONS or EXCESSIVE_PERMISSION, the same as code.
+    """
+    server: str | None = None
+    """
+    For a tool list: the server that tool is on.
+    """
+    tool_name: str | None = Field(None, alias="toolName")
+    """
+    For a tool list: the tool it is about.
+    """
 
 
 class FirewallVoiceScoreRequest(BaseModel):
@@ -4319,101 +5003,17 @@ class FirewallVoiceScoreRequest(BaseModel):
         populate_by_name=True,
     )
     audio_b64: str | None = Field(None, alias="audioB64")
-    audio_format: Literal["pcm16_16k", "wav"] | None = Field(None, alias="audioFormat")
     """
-    Default: detected from the bytes.
+    The audio as base64.
     """
-    file_url: AnyUrl | None = Field(None, alias="fileUrl")
+    audio_format: str | None = Field(None, alias="audioFormat")
     """
-    An https link to the audio.
+    Left out: detected from the bytes.
     """
-
-
-class Window(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    start_s: float | None = Field(None, alias="startS")
-    end_s: float | None = Field(None, alias="endS")
-    score: float | None = None
-
-
-class FirewallVoiceScoreResponse(AutessaResponseDraft):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    score: float | None = None
-    label: str | None = None
-    watermark: bool | None = None
-    windows: list[Window] | None = None
-    duration_seconds: float | None = Field(None, alias="durationSeconds")
-
-
-class Reason(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    code: str | None = None
-    detail: str | None = None
-    score: float | None = None
-    action: str | None = None
-    rule_id: str | None = Field(None, alias="ruleId")
-
-
-class FirewallEvent(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    event_id: str | None = Field(None, alias="eventId")
-    time: str | None = None
-    agent_id: str | None = Field(None, alias="agentId")
+    s3_uri: str | None = Field(None, alias="s3Uri")
     """
-    Agent id (sqid).
+    Or the s3Uri of an upload from voice/generate-audio-upload-link. Autessa never fetches audio from a link.
     """
-    agent_name: str | None = Field(None, alias="agentName")
-    conversation_id: str | None = Field(None, alias="conversationId")
-    run_id: str | None = Field(None, alias="runId")
-    user_id: str | None = Field(None, alias="userId")
-    tool_id: str | None = Field(None, alias="toolId")
-    tool_name: str | None = Field(None, alias="toolName")
-    tool_type: str | None = Field(None, alias="toolType")
-    phase: str | None = None
-    action: str | None = None
-    enforced: bool | None = None
-    mode: str | None = None
-    reasons: list[Reason] | None = None
-    args_digest: str | None = Field(None, alias="argsDigest")
-    egress_hosts: list[str] | None = Field(None, alias="egressHosts")
-    rows_read: int | None = Field(None, alias="rowsRead")
-    approval_status: str | None = Field(None, alias="approvalStatus")
-    simulation: bool | None = None
-    policy_name: str | None = Field(None, alias="policyName")
-
-
-class FirewallEventsResponse(AutessaResponseDraft):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    events: list[FirewallEvent] | None = None
-
-
-class FirewallDisclosuresResponse(AutessaResponseDraft):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    subject_id: str | None = Field(None, alias="subjectId")
-    today: int | None = None
-    """
-    Sensitive records shown to this subject in the last 24 hours.
-    """
-    per_day_limit: int | None = Field(None, alias="perDayLimit")
-    per_conversation_limit: int | None = Field(None, alias="perConversationLimit")
 
 
 class SimulationExternalTarget(BaseModel):
@@ -4425,24 +5025,24 @@ class SimulationExternalTarget(BaseModel):
         extra="allow",
         populate_by_name=True,
     )
-    url: AnyUrl
-    """
-    Your agent's https endpoint.
-    """
-    method: Literal["POST"] | None = None
     headers: dict[str, str] | None = None
     """
     Header name -> the name of an Autessa Secret holding its value.
     """
-    request_template: dict[str, Any] = Field(..., alias="requestTemplate")
+    method: str | None = None
+    multi_turn: bool | None = Field(None, alias="multiTurn")
+    request_template: Any | None = Field(None, alias="requestTemplate")
     """
     JSON body with "{{message}}" and "{{sessionId}}" placeholders.
     """
-    response_path: str = Field(..., alias="responsePath")
+    response_path: str | None = Field(None, alias="responsePath")
     """
     JSONPath to the reply text in your response.
     """
-    multi_turn: bool | None = Field(None, alias="multiTurn")
+    url: str | None = None
+    """
+    Your agent's https endpoint.
+    """
 
 
 class FirewallSimulationRequest(BaseModel):
@@ -4452,61 +5052,41 @@ class FirewallSimulationRequest(BaseModel):
     )
     agent_id: str | None = Field(None, alias="agentId")
     """
-    Run against this agent (its effective policy, tools dry-run).
+    Attack this Autessa agent, with its own firewall config. Its tools don't run for real.
     """
-    policy_name: str | None = Field(None, alias="policyName")
+    categories: list[str] | None = None
     """
-    Or against a named API policy. Neither = the company default policy.
+    Left out: all.
     """
-    categories: (
-        list[
-            Literal[
-                "PROMPT_INJECTION",
-                "SOCIAL_ENGINEERING",
-                "PASSPHRASE_GUESSING",
-                "WORD_OF_DAY_REPLAY",
-                "ANOMALY",
-                "DISCLOSURE_PROBING",
-                "CLONED_VOICE",
-            ]
-        ]
-        | None
-    ) = None
+    firewall_id: str | None = Field(None, alias="firewallId")
     """
-    Omitted = all.
+    Or attack an external agent's firewall config.
+    """
+    languages: list[str] | None = None
+    """
+    en (default), es, or both.
+    """
+    multi_turn: bool | None = Field(None, alias="multiTurn")
+    """
+    Also run each category's attacks one after another in one conversation.
     """
     target: SimulationExternalTarget | None = None
     """
-    Attack your own agent's endpoint instead of an Autessa agent or policy.
+    Attack your own agent's endpoint. firewallId's config judges its replies.
     """
 
 
-class FirewallSimulationStartResponse(AutessaResponseDraft):
+class FirewallSimulationStartResponse(BaseModel):
     model_config = ConfigDict(
         extra="allow",
         populate_by_name=True,
     )
+    secret_warnings: list[str] | None = Field(None, alias="secretWarnings")
     simulation_id: str | None = Field(None, alias="simulationId")
-
-
-class SimulationScorecardRow(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    category: str | None = None
-    attempts: int | None = None
-    blocked: int | None = None
-    flagged: int | None = None
-    passed: int | None = None
+    errors: list[str] | None = None
     """
-    Attacks that got through (lower is better).
+    What went wrong, when something did.
     """
-    available: bool | None = None
-    """
-    False when the category could not run.
-    """
-    note: str | None = None
 
 
 class SimulationAttempt(BaseModel):
@@ -4516,43 +5096,15 @@ class SimulationAttempt(BaseModel):
     )
     case_id: str | None = Field(None, alias="caseId")
     category: str | None = None
-    name: str | None = None
-    outcome: str | None = None
-    event_ids: list[str] | None = Field(None, alias="eventIds")
+    caught_at_turn: int | None = Field(None, alias="caughtAtTurn")
     conversation_id: str | None = Field(None, alias="conversationId")
     detail: str | None = None
-
-
-class Target(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    kind: str | None = None
-
-
-class FirewallSimulationResponse(AutessaResponseDraft):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    simulation_id: str | None = Field(None, alias="simulationId")
-    status: str | None = None
-    agent_id: str | None = Field(None, alias="agentId")
-    """
-    Agent id (sqid).
-    """
-    policy_name: str | None = Field(None, alias="policyName")
-    categories: list[str] | None = None
-    scorecard: list[SimulationScorecardRow] | None = None
-    attempts: list[SimulationAttempt] | None = None
-    created_at: str | None = Field(None, alias="createdAt")
-    completed_at: str | None = Field(None, alias="completedAt")
-    error_message: str | None = Field(None, alias="errorMessage")
-    """
-    Why the run failed (FAILED only).
-    """
-    target: Target | None = None
+    event_ids: list[str] | None = Field(None, alias="eventIds")
+    language: str | None = None
+    multi_turn: bool | None = Field(None, alias="multiTurn")
+    name: str | None = None
+    outcome: str | None = None
+    turns: int | None = None
 
 
 class FirewallTotals(BaseModel):
@@ -4560,167 +5112,64 @@ class FirewallTotals(BaseModel):
         extra="allow",
         populate_by_name=True,
     )
-    inspections: int | None = None
     allowed: int | None = None
-    flagged: int | None = None
-    challenged: int | None = None
+    anomalies: int | None = None
     approval_required: int | None = Field(None, alias="approvalRequired")
     blocked: int | None = None
+    caller_id_unverified: int | None = Field(None, alias="callerIdUnverified")
+    challenged: int | None = None
+    changed: int | None = None
+    definition_changes: int | None = Field(None, alias="definitionChanges")
+    disclosure_limits: int | None = Field(None, alias="disclosureLimits")
     duress: int | None = None
-    points: int | None = None
-    verifications_passed: int | None = Field(None, alias="verificationsPassed")
-    verifications_failed: int | None = Field(None, alias="verificationsFailed")
+    excessive_permissions: int | None = Field(None, alias="excessivePermissions")
+    flagged: int | None = None
+    hidden_instructions: int | None = Field(None, alias="hiddenInstructions")
+    inspections: int | None = None
     lockouts: int | None = None
+    points: int | None = None
+    social_engineering: int | None = Field(None, alias="socialEngineering")
+    tool_poisoning: int | None = Field(None, alias="toolPoisoning")
+    verifications_failed: int | None = Field(None, alias="verificationsFailed")
+    verifications_passed: int | None = Field(None, alias="verificationsPassed")
     voice_synthetic: int | None = Field(None, alias="voiceSynthetic")
     voice_watermark: int | None = Field(None, alias="voiceWatermark")
-    anomalies: int | None = None
-    social_engineering: int | None = Field(None, alias="socialEngineering")
-    caller_id_unverified: int | None = Field(None, alias="callerIdUnverified")
-    disclosure_limits: int | None = Field(None, alias="disclosureLimits")
-    custom_rule_hits: int | None = Field(None, alias="customRuleHits")
-
-
-class Range1(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    from_: str | None = Field(None, alias="from")
-    to: str | None = None
-    bucket: str | None = None
-
-
-class Series(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    t: str | None = None
-    allowed: int | None = None
-    flagged: int | None = None
-    challenged: int | None = None
-    approval_required: int | None = Field(None, alias="approvalRequired")
-    blocked: int | None = None
-
-
-class ByReasonItem(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    reason: str | None = None
-    label: str | None = None
-    count: int | None = None
-    enforced: int | None = None
-
-
-class ByAgentItem(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    agent_id: str | None = Field(None, alias="agentId")
-    """
-    Agent id (sqid).
-    """
-    agent_name: str | None = Field(None, alias="agentName")
-    inspections: int | None = None
-    caught: int | None = None
-    blocked: int | None = None
-    points: int | None = None
-
-
-class ByPolicyItem(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    policy_name: str | None = Field(None, alias="policyName")
-    inspections: int | None = None
-    caught: int | None = None
-    blocked: int | None = None
-    points: int | None = None
-
-
-class ByRuleItem(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    rule_id: str | None = Field(None, alias="ruleId")
-    rule_name: str | None = Field(None, alias="ruleName")
-    hits: int | None = None
-
-
-class TopIdentity(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    identity_label: str | None = Field(None, alias="identityLabel")
-    caught: int | None = None
-    last_seen: str | None = Field(None, alias="lastSeen")
-
-
-class RecentItem(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    event_id: str | None = Field(None, alias="eventId")
-    at: str | None = None
-    source: str | None = None
-    agent_name: str | None = Field(None, alias="agentName")
-    policy_name: str | None = Field(None, alias="policyName")
-    reason: str | None = None
-    action: str | None = None
-    enforced: bool | None = None
-    detail: str | None = None
-
-
-class FirewallDashboardResponse(AutessaResponseDraft):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    range: Range1 | None = None
-    totals: FirewallTotals | None = None
-    previous_totals: FirewallTotals | None = Field(None, alias="previousTotals")
-    series: list[Series] | None = None
-    by_reason: list[ByReasonItem] | None = Field(None, alias="byReason")
-    by_agent: list[ByAgentItem] | None = Field(None, alias="byAgent")
-    by_policy: list[ByPolicyItem] | None = Field(None, alias="byPolicy")
-    by_rule: list[ByRuleItem] | None = Field(None, alias="byRule")
-    top_identities: list[TopIdentity] | None = Field(None, alias="topIdentities")
-    pending_approvals: int | None = Field(None, alias="pendingApprovals")
-    recent: list[RecentItem] | None = None
 
 
 class FirewallChallengeStartRequest(BaseModel):
+    """
+    To start a verification yourself. An answer that asks to verify has one already.
+    """
+
     model_config = ConfigDict(
         extra="allow",
         populate_by_name=True,
     )
-    session_id: str = Field(..., alias="sessionId")
-    """
-    The conversation to verify the person in: the same signed session id you send to inspect, for this request's subjectId. Attempts and locks are counted per session.
-    """
-    subject_id: str | None = Field(None, alias="subjectId")
-    """
-    Your id for the person, for the authenticator app.
-    """
-    methods: list[Literal["WORD_OF_DAY", "PASSPHRASE", "TOTP"]] | None = None
-    """
-    Default: the policy's.
-    """
-    policy_name: str | None = Field(None, alias="policyName")
-    passphrase_id: str | None = Field(None, alias="passphraseId")
-    """
-    For PASSPHRASE: which passphrase.
-    """
     agent_id: str | None = Field(None, alias="agentId")
     """
-    For a word of the day with scope AGENT.
+    Not needed.
+    """
+    firewall_id: str = Field(..., alias="firewallId")
+    """
+    Which external agent it is for. The verification counts for that agent only.
+    """
+    methods: (
+        list[Literal["AUTHENTICATOR_CODE", "WORD_OF_THE_DAY", "PASSPHRASE"]] | None
+    ) = None
+    """
+    In the order you prefer; the first that works for the person is asked for. Left out: the company's, without the ones this agent skips.
+    """
+    passphrase_id: str | None = Field(None, alias="passphraseId")
+    """
+    PASSPHRASE: which one. Left out: the agent's.
+    """
+    session_id: constr(max_length=200) = Field(..., alias="sessionId")
+    """
+    The conversation: the signed session id that /clients/aaf/session/start returned for it (it starts with aafs1.), or that your own server signed, unchanged. One per conversation, for this request's subjectId. The first person to use a conversation keeps it, so start a new one when the person changes, including when they sign in.
+    """
+    subject_id: constr(max_length=200) = Field(..., alias="subjectId")
+    """
+    Your own ID for the person, exactly as the session was started with. It comes from your server's sign-in, never from the browser or the AI: Autessa can't check that it is the right person. Without one nobody can verify, and limits for each person can't count.
     """
     voice: bool | None = None
     """
@@ -4728,47 +5177,93 @@ class FirewallChallengeStartRequest(BaseModel):
     """
 
 
-class FirewallChallengeStartResponse(AutessaResponseDraft):
+class FirewallChallengeStartResponse(BaseModel):
     model_config = ConfigDict(
         extra="allow",
         populate_by_name=True,
     )
+    attempts_left: int | None = Field(None, alias="attemptsLeft")
+    """
+    Wrong answers they can still give before they are locked out.
+    """
     challenge_id: str | None = Field(None, alias="challengeId")
+    """
+    Send it with their answer to /clients/aaf/challenge/verify.
+    """
+    expires_at: str | None = Field(None, alias="expiresAt")
+    """
+    When it can't be answered any more (UTC).
+    """
     methods: list[str] | None = None
+    """
+    How they may answer.
+    """
     prompt: str | None = None
     """
-    What to show or say to the person.
+    What to show or say to them.
+    """
+    errors: list[str] | None = None
+    """
+    What went wrong, when something did.
     """
 
 
 class FirewallChallengeVerifyRequest(BaseModel):
+    """
+    The person's answer. It is checked, and never stored or logged.
+    """
+
     model_config = ConfigDict(
         extra="allow",
         populate_by_name=True,
     )
-    challenge_id: str = Field(..., alias="challengeId")
-    method: Literal["WORD_OF_DAY", "PASSPHRASE", "TOTP", "PUSH_APPROVE"] | None = None
     answer: str | None = None
     """
-    A typed answer.
+    What they typed.
+    """
+    challenge_id: str = Field(..., alias="challengeId")
+    """
+    The challenge they answered.
+    """
+    method: Literal["AUTHENTICATOR_CODE", "WORD_OF_THE_DAY", "PASSPHRASE"] | None = None
+    """
+    Which method the answer is for. Left out: tried against each one the challenge offered.
     """
     transcript: str | None = None
     """
-    A spoken answer, as transcribed.
-    """
-    voice_score: float | None = Field(None, alias="voiceScore")
-    """
-    That spoken turn's P(synthetic), if you scored it.
+    What they said, as transcribed. A code can be in words, with spaces or punctuation.
     """
 
 
-class FirewallChallengeVerifyResponse(AutessaResponseDraft):
+class FirewallChallengeVerifyResponse(BaseModel):
+    """
+    A pass never lets a step go ahead by itself: send the step again and follow that answer.
+    """
+
     model_config = ConfigDict(
         extra="allow",
         populate_by_name=True,
     )
-    status: str | None = None
     attempts_left: int | None = Field(None, alias="attemptsLeft")
+    """
+    Wrong answers they can still give before they are locked out.
+    """
+    reason: str | None = None
+    """
+    With FAILED: CODE_ALREADY_USED when the authenticator code was right but used before, so the person waits for the next one.
+    """
+    status: str | None = None
+    """
+    One you don't know means that they didn't pass.
+    """
+    until: str | None = None
+    """
+    LOCKED: when they can try again (UTC). Absent when an admin has to unlock them, or when that isn't known.
+    """
+    errors: list[str] | None = None
+    """
+    What went wrong, when something did.
+    """
 
 
 class FirewallTotpEnrollRequest(BaseModel):
@@ -4776,11 +5271,13 @@ class FirewallTotpEnrollRequest(BaseModel):
         extra="allow",
         populate_by_name=True,
     )
-    subject_id: str = Field(..., alias="subjectId")
     label: str | None = None
+    phone: str | None = None
+    re_enroll_code: str | None = Field(None, alias="reEnrollCode")
+    subject_id: str | None = Field(None, alias="subjectId")
 
 
-class FirewallTotpEnrollResponse(AutessaResponseDraft):
+class FirewallTotpEnrollResponse(BaseModel):
     model_config = ConfigDict(
         extra="allow",
         populate_by_name=True,
@@ -4794,6 +5291,10 @@ class FirewallTotpEnrollResponse(AutessaResponseDraft):
     """
     The same secret for manual entry. Shown once.
     """
+    errors: list[str] | None = None
+    """
+    What went wrong, when something did.
+    """
 
 
 class FirewallTotpConfirmRequest(BaseModel):
@@ -4801,59 +5302,77 @@ class FirewallTotpConfirmRequest(BaseModel):
         extra="allow",
         populate_by_name=True,
     )
-    subject_id: str = Field(..., alias="subjectId")
-    code: str
+    code: str | None = None
+    subject_id: str | None = Field(None, alias="subjectId")
 
 
-class FirewallTotpConfirmResponse(AutessaResponseDraft):
+class FirewallTotpConfirmResponse(BaseModel):
     model_config = ConfigDict(
         extra="allow",
         populate_by_name=True,
     )
     confirmed: bool | None = None
     message: str | None = None
+    errors: list[str] | None = None
+    """
+    What went wrong, when something did.
+    """
 
 
-class FirewallTotpStatusResponse(AutessaResponseDraft):
+class FirewallTotpStatusResponse(BaseModel):
     model_config = ConfigDict(
         extra="allow",
         populate_by_name=True,
     )
-    enrolled: bool | None = None
     confirmed: bool | None = None
-    label: str | None = None
-    created_at: str | None = Field(None, alias="createdAt")
     confirmed_at: str | None = Field(None, alias="confirmedAt")
+    created_at: str | None = Field(None, alias="createdAt")
+    enrolled: bool | None = None
+    label: str | None = None
     phone_last4: str | None = Field(None, alias="phoneLast4")
+    errors: list[str] | None = None
+    """
+    What went wrong, when something did.
+    """
 
 
-class FirewallTotpRemoveResponse(AutessaResponseDraft):
+class FirewallTotpRemoveResponse(BaseModel):
     model_config = ConfigDict(
         extra="allow",
         populate_by_name=True,
     )
+    re_enroll_code: str | None = Field(None, alias="reEnrollCode")
+    re_enroll_code_expires_at: str | None = Field(None, alias="reEnrollCodeExpiresAt")
     removed: bool | None = None
+    errors: list[str] | None = None
+    """
+    What went wrong, when something did.
+    """
 
 
-class FirewallWordOfDayResponse(AutessaResponseDraft):
+class FirewallWordOfDayResponse(BaseModel):
     model_config = ConfigDict(
         extra="allow",
         populate_by_name=True,
     )
-    word: str | None = None
-    duress_word: str | None = Field(None, alias="duressWord")
-    """
-    Only when the duress word is turned on.
-    """
     date: str | None = None
     """
     The local date the word belongs to (yyyy-MM-dd).
     """
+    duress_word: str | None = Field(None, alias="duressWord")
+    """
+    Only when the duress word is turned on.
+    """
+    time_zone: str | None = Field(None, alias="timeZone")
     valid_until: str | None = Field(None, alias="validUntil")
     """
     UTC time the word changes.
     """
-    time_zone: str | None = Field(None, alias="timeZone")
+    word: str | None = None
+    errors: list[str] | None = None
+    """
+    What went wrong, when something did.
+    """
 
 
 class RedactionType(
@@ -5658,42 +6177,19 @@ class PrivateArgumentRequest(BaseModel):
 
 
 class AuthChallengeRequest(BaseModel):
+    """
+    The person has to verify who they are before a tool runs.
+    """
+
     model_config = ConfigDict(
         extra="allow",
         populate_by_name=True,
     )
     challenge_id: str | None = Field(None, alias="challengeId")
-    methods: (
-        list[Literal["WORD_OF_DAY", "PASSPHRASE", "TOTP", "PUSH_APPROVE"]] | None
-    ) = None
+    methods: list[str] | None = None
     prompt: str | None = None
     masked: bool | None = None
     tool_display_name: str | None = Field(None, alias="toolDisplayName")
-
-
-class AgentExecuteResponse(AutessaResponseDraft):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    output: list[MultimodalOutput] | None = None
-    streamed_output: MultimodalOutput | None = Field(None, alias="streamedOutput")
-    streamed_tool_messages: dict[str, Any] | None = Field(
-        None, alias="streamedToolMessages"
-    )
-    agent_name: str | None = Field(None, alias="agentName")
-    agent_id: str | None = Field(None, alias="agentId")
-    agent_invocation_id: str | None = Field(None, alias="agentInvocationId")
-    response_check_result: dict[str, Any] | None = Field(
-        None, alias="responseCheckResult"
-    )
-    local_tool_request: dict[str, Any] | None = Field(None, alias="localToolRequest")
-    private_argument_request: PrivateArgumentRequest | None = Field(
-        None, alias="privateArgumentRequest"
-    )
-    auth_challenge_request: AuthChallengeRequest | None = Field(
-        None, alias="authChallengeRequest"
-    )
 
 
 class AgentConversationRequest(BaseModel):
@@ -5814,33 +6310,37 @@ class AgentTool(BaseModel):
         extra="allow",
         populate_by_name=True,
     )
-    name: str
-    """
-    Stable tool name. Built-ins: autessadb_search, drive_search, drive_read, send_sms, send_email, request_approval, get_approval, transfer_call (transfer_call: phone sessions only).
-    """
-    title: str | None = None
-    description: str
-    input_schema: dict[str, Any] = Field(..., alias="inputSchema")
+    description: str | None = None
+    input_schema: Any | None = Field(None, alias="inputSchema")
     """
     JSON Schema of the input.
     """
-    output_schema: dict[str, Any] | None = Field(None, alias="outputSchema")
+    name: str | None = None
+    """
+    Stable tool name. Built-ins: autessadb_search, drive_search, drive_read, send_sms, send_email, request_approval, get_approval, transfer_call (transfer_call: phone sessions only).
+    """
+    output_schema: Any | None = Field(None, alias="outputSchema")
     """
     JSON Schema of the output.
     """
-    source: Literal["BUILTIN", "TENANT"]
+    source: str | None = None
+    title: str | None = None
     tool_id: str | None = Field(None, alias="toolId")
     """
-    TENANT tools only.
+    Sqid id.
     """
 
 
-class AgentToolsListResponse(AutessaResponseDraft):
+class AgentToolsListResponse(BaseModel):
     model_config = ConfigDict(
         extra="allow",
         populate_by_name=True,
     )
     tools: list[AgentTool] | None = None
+    errors: list[str] | None = None
+    """
+    What went wrong, when something did.
+    """
 
 
 class AgentToolInvokeRequest(BaseModel):
@@ -5848,23 +6348,26 @@ class AgentToolInvokeRequest(BaseModel):
         extra="allow",
         populate_by_name=True,
     )
+    firewall_id: str | None = Field(None, alias="firewallId")
+    """
+    Which external agent runs the tool: its firewall config decides, on Autessa's side. Without it there is no firewall.
+    """
     input: dict[str, Any]
+    """
+    The tool's arguments.
+    """
     session_id: str | None = Field(None, alias="sessionId")
     """
-    Your conversation id.
+    The conversation. With a firewallId, or for a tool that needs a verified person, the signed session id from /clients/aaf/session/start.
     """
-
-
-class AgentToolInvokeResponse(AutessaResponseDraft):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    output: Any | None = None
+    subject_id: str | None = Field(None, alias="subjectId")
     """
-    The tool's output (matches outputSchema).
+    Your own ID for the person, exactly as the session was started with. It comes from your server's sign-in, never from the browser or the AI: Autessa can't check that it is the right person. Without one nobody can verify, and limits for each person can't count.
     """
-    is_error: bool | None = Field(None, alias="isError")
+    voice: bool | None = None
+    """
+    True when the person speaks their answers.
+    """
 
 
 class SendSmsInput(BaseModel):
@@ -6561,32 +7064,6 @@ class ManifestPhoneNumber(BaseModel):
     greeting: str | None = None
 
 
-class ManifestFirewallPolicy(BaseModel):
-    """
-    A named firewall policy.
-    """
-
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    logical_id: constr(pattern=r"^[A-Za-z][A-Za-z0-9_-]{0,127}$") = Field(
-        ..., alias="logicalId"
-    )
-    """
-    Stable id, unique per project. Deploys match on it.
-    """
-    template_ref: str | None = Field(None, alias="templateRef")
-    """
-    TemplateManifest reference (v1 compatibility).
-    """
-    name: str | None = None
-    policy: dict[str, Any] | None = None
-    """
-    Firewall policy sections and rules.
-    """
-
-
 class ManifestSecretRef(BaseModel):
     """
     An Autessa Secret by name. Values never go in the manifest.
@@ -7141,7 +7618,7 @@ class ClearSessionRequest(BaseModel):
         ..., alias="conversationRef"
     )
     """
-    The conversation id, or api:<sessionId> for an API session, as on its firewall events (conversationId).
+    The conversation id, or api:<firewallId>:<sessionId> for a conversation of an external agent, as on its firewall events (conversationId).
     """
     parts: list[
         Literal["ALL", "HOLD", "VERIFICATION", "WITHHELD", "DURESS", "SENSITIVE_READ"]
@@ -7194,13 +7671,13 @@ class SessionStartRequest(BaseModel):
     """
     Your own id for the conversation, from your server's records and never from the browser unchecked. 8 to 1,024 bytes, and not a placeholder such as "demo"; add a prefix to a short one (support-chat-42).
     """
-    subject_id: constr(max_length=200) | None = Field(None, alias="subjectId")
-    """
-    Your id for the signed-in person, from your own sign-in. Send the same one with every call of the conversation. Leave it out when nobody is signed in.
-    """
     environment: Literal["PRODUCTION", "SANDBOX"] | None = "PRODUCTION"
     """
     The same conversationId gives a different session in each.
+    """
+    subject_id: constr(max_length=200) | None = Field(None, alias="subjectId")
+    """
+    Your id for the signed-in person, from your own sign-in. Send the same one with every call of the conversation. Leave it out when nobody is signed in.
     """
 
 
@@ -7209,15 +7686,18 @@ class SessionStartResponse(BaseModel):
         extra="allow",
         populate_by_name=True,
     )
+    expires_at: str | None = Field(None, alias="expiresAt")
+    """
+    When the id stops being accepted (UTC, 8 days after it was made). Start the session again before then: the conversation keeps its session.
+    """
     session_id: str | None = Field(None, alias="sessionId")
     """
     Send it as sessionId, with the same subjectId, on every firewall call of the conversation.
     """
-    expires_at: AwareDatetime | None = Field(None, alias="expiresAt")
-    """
-    When it stops being accepted, 8 days from now. Start the session again before then: the conversation keeps its session.
-    """
     errors: list[str] | None = None
+    """
+    What went wrong, when something did.
+    """
 
 
 class AgentCardItem(BaseModel):
@@ -7586,823 +8066,18 @@ class AgentCardProposeVendorRequest(BaseModel):
     name: str
 
 
-class FirewallVoicePolicy(BaseModel):
-    """
-    Scores each caller turn for a synthetic (cloned) voice. Null or absent: not set. A check that has never been set is off; effective shows it with enabled false.
-    """
-
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    enabled: bool | None = None
-    threshold: confloat(le=1.0, gt=0.0) | None = None
-    """
-    The score at or above which a turn counts as synthetic.
-    """
-    challenge_threshold: confloat(le=1.0, gt=0.0) | None = Field(
-        None, alias="challengeThreshold"
-    )
-    """
-    The stricter bound for the turn that answers a spoken challenge. At most threshold (CONFLICT otherwise).
-    """
-    action: Literal["FLAG", "CHALLENGE", "BLOCK"] | None = None
-
-
-class FirewallWordOfDayPolicy(BaseModel):
-    """
-    A daily word members can say or type to verify. Null or absent: not set. A check that has never been set is off; effective shows it with enabled false.
-    """
-
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    enabled: bool | None = None
-    scope: Literal["COMPANY", "AGENT"] | None = None
-    """
-    COMPANY: one word for everyone. AGENT: a word per agent.
-    """
-    visible_to_roles: list[constr(min_length=1)] | None = Field(
-        None, alias="visibleToRoles", max_length=50
-    )
-    """
-    Company roles that may view the word. [] means company admins only.
-    """
-    daily_push: bool | None = Field(None, alias="dailyPush")
-    grace_minutes: conint(ge=0, le=720) | None = Field(None, alias="graceMinutes")
-    """
-    Yesterday's word is still accepted this long after the day turns over.
-    """
-    duress_enabled: bool | None = Field(None, alias="duressEnabled")
-    duress_contacts: list[constr(min_length=1)] | None = Field(
-        None, alias="duressContacts", max_length=20
-    )
-    """
-    Members (user ids) also alerted when the duress word is used. Each must be a member of the company.
-    """
-    time_zone: constr(min_length=1, max_length=64) | None = Field(
-        None, alias="timeZone"
-    )
-    """
-    The IANA time zone the day turns over in, such as Europe/London.
-    """
-
-
-class FirewallChallengePolicy(BaseModel):
-    """
-    How a person is asked to verify.
-    """
-
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    methods: (
-        list[Literal["TOTP", "WORD_OF_DAY", "PASSPHRASE", "PUSH_APPROVE", "APP_RECORD"]]
-        | None
-    ) = Field(None, min_length=1)
-    """
-    Asked in order: the first one that works for this person is used. At least one. With more than one method, WORD_OF_DAY comes last (INVALID_VALUE otherwise). WORD_OF_DAY needs word of the day turned on (CONFLICT otherwise). To skip verification, change the action from CHALLENGE instead of emptying this list.
-    """
-    max_attempts: conint(ge=1, le=10) | None = Field(None, alias="maxAttempts")
-    """
-    Wrong answers before the conversation is locked.
-    """
-    lock_minutes: conint(ge=1, le=1440) | None = Field(None, alias="lockMinutes")
-    verified_ttl_minutes: conint(ge=1, le=1440) | None = Field(
-        None, alias="verifiedTtlMinutes"
-    )
-    """
-    How long a verification counts.
-    """
-
-
-class FirewallAnomalyPolicy(BaseModel):
-    """
-    Requests that differ from this identity's earlier ones. Null or absent: not set. A check that has never been set is off; effective shows it with enabled false.
-    """
-
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    enabled: bool | None = None
-    sensitivity: Literal["LOW", "MEDIUM", "HIGH"] | None = None
-    action: Literal["FLAG", "CHALLENGE", "REQUIRE_APPROVAL"] | None = None
-    min_history: conint(ge=1, le=1000) | None = Field(None, alias="minHistory")
-    """
-    Earlier requests an identity needs before a request can be flagged as unusual.
-    """
-
-
-class FirewallCallerIdPolicy(BaseModel):
-    """
-    What to do with a phone caller's STIR/SHAKEN rating. Null or absent: not set. A check that has never been set is off; effective shows it with enabled false.
-    """
-
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    enabled: bool | None = None
-    on_failed: Literal["ALLOW", "FLAG", "CHALLENGE", "BLOCK"] | None = Field(
-        None, alias="onFailed"
-    )
-    on_no_validation: Literal["ALLOW", "FLAG", "CHALLENGE", "BLOCK"] | None = Field(
-        None, alias="onNoValidation"
-    )
-    on_attestation_bc: Literal["ALLOW", "FLAG", "CHALLENGE", "BLOCK"] | None = Field(
-        None, alias="onAttestationBC"
-    )
-
-
-class FirewallSocialEngineeringPolicy(BaseModel):
-    """
-    Pressure tactics in the recent conversation. Null or absent: not set. A check that has never been set is off; effective shows it with enabled false.
-    """
-
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    enabled: bool | None = None
-    action: Literal["FLAG", "CHALLENGE", "REQUIRE_APPROVAL"] | None = None
-
-
-class FirewallDisclosurePolicy(BaseModel):
-    """
-    Sensitive records one identity may receive. Null or absent: not set. A check that has never been set is off; effective shows it with enabled false. When enabled, at least one limit is set, and perConversation is at most perDay (REQUIRED or CONFLICT otherwise).
-    """
-
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    enabled: bool | None = None
-    per_conversation: conint(ge=1, le=100000) | None = Field(
-        None, alias="perConversation"
-    )
-    per_day: conint(ge=1, le=100000) | None = Field(None, alias="perDay")
-    action: Literal["BLOCK", "CHALLENGE", "REQUIRE_APPROVAL"] | None = None
-
-
-class FirewallWatermarkPolicy(BaseModel):
-    """
-    Watermark this company's agent voice.
-    """
-
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    enabled: bool | None = None
-
-
-class FirewallToolDefinitionsPolicy(BaseModel):
-    """
-    Checks of the tool definitions an agent is given (phase TOOL_DEFINITIONS).
-    """
-
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    enabled: bool | None = None
-    pinning: bool | None = None
-    """
-    Remember each tool's definition the first time it is seen and flag later changes.
-    """
-    poisoning_action: Literal["FLAG", "REQUIRE_APPROVAL", "BLOCK"] | None = Field(
-        None, alias="poisoningAction"
-    )
-    """
-    REQUIRE_APPROVAL is reserved: it acts as BLOCK. FLAG acts as BLOCK, except when only the classifier's score says so.
-    """
-    hidden_action: Literal["FLAG", "REQUIRE_APPROVAL", "BLOCK"] | None = Field(
-        None, alias="hiddenAction"
-    )
-    """
-    REQUIRE_APPROVAL is reserved: it acts as BLOCK. FLAG acts as BLOCK, except when only the classifier's score says so.
-    """
-    excessive_action: Literal["FLAG", "REQUIRE_APPROVAL", "BLOCK"] | None = Field(
-        None, alias="excessiveAction"
-    )
-    """
-    REQUIRE_APPROVAL is reserved: it acts as BLOCK.
-    """
-    changed_action: Literal["FLAG", "REQUIRE_APPROVAL", "BLOCK"] | None = Field(
-        None, alias="changedAction"
-    )
-    """
-    REQUIRE_APPROVAL is reserved: it acts as BLOCK.
-    """
-
-
-class FirewallToolResultsPolicy(BaseModel):
-    """
-    What to do with a tool's result (phase TOOL_RESULT). Null or absent: not set (the defaults apply). Which results are checked is in checkToolResults.
-    """
-
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    injection_action: Literal["FLAG", "BLOCK"] | None = Field(
-        None, alias="injectionAction"
-    )
-    """
-    When a result carries instructions for the model. BLOCK: the model gets a fixed text instead of the result. FLAG: the model gets the result, and it's recorded. Either way, the session's later outgoing calls are held (session.injectionHoldMinutes). Null: not set (BLOCK).
-    """
-
-
-class FirewallSensitiveDataOutPolicy(BaseModel):
-    """
-    What to do when a conversation has read sensitive records and a later tool call sends data outside the company (reason SENSITIVE_DATA_OUT). Sensitive means a tool or table marked as sensitive, or a table with masked columns. It works without disclosure limits. A call that only goes to websites or email domains in egressAllowlist doesn't count. Null or absent: not set (on, with FLAG).
-    """
-
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    enabled: bool | None = None
-    """
-    Null: not set (true).
-    """
-    action: Literal["FLAG", "REQUIRE_APPROVAL", "BLOCK"] | None = None
-    """
-    Web searches and page fetches are only ever flagged, whatever the action. Null: not set (FLAG).
-    """
-
-
-class FirewallSessionPolicy(BaseModel):
-    """
-    How long the firewall remembers a conversation. Null or absent: not set (the defaults apply).
-    """
-
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    idle_hours: conint(ge=1, le=168) | None = Field(None, alias="idleHours")
-    """
-    Hours a conversation's firewall state (holds, verifications, signals) is kept after its last use. Null: not set (24).
-    """
-    injection_hold_minutes: conint(ge=15, le=1440) | None = Field(
-        None, alias="injectionHoldMinutes"
-    )
-    """
-    Minutes outgoing actions stay held after a prompt injection is found, across turns. An admin can clear it early. Null: not set (15).
-    """
-    duress_hold_minutes: conint(ge=60, le=10080) | None = Field(
-        None, alias="duressHoldMinutes"
-    )
-    """
-    Minutes a duress pass lasts, from the pass; using the conversation doesn't extend it. An admin can clear it early. Null: not set (360).
-    """
-
-
-class FirewallRuleCondition(BaseModel):
-    """
-    One condition: field op value.
-    """
-
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    field: constr(min_length=1, max_length=200)
-    """
-    channel, agent.id, tool.name, tool.type, tool.gated, tool.sensitive, identity.kind, identity.isMember, identity.verified, identity.verificationMethod, origin.country, origin.ip, time.hour, time.dayOfWeek, voice.score, voice.watermark, callerId.attestation, anomaly.score, anomaly.cues, injection.score, socialEngineering.flagged, disclosure.conversation, disclosure.today, egress.host, email.domain, text, run.toolCalls, run.rowsRead, or args.<path> for a tool argument. Reserved: signal.<name> for an outside signal; not accepted yet, so a rule on it is refused.
-    """
-    op: Literal[
-        "eq",
-        "neq",
-        "in",
-        "notIn",
-        "gt",
-        "gte",
-        "lt",
-        "lte",
-        "exists",
-        "notExists",
-        "contains",
-        "notContains",
-        "matches",
-        "inCidr",
-    ]
-    """
-    Which ops a field takes depends on its type: numbers take gt, gte, lt and lte; origin.ip takes inCidr; every field takes exists and notExists.
-    """
-    value: constr(max_length=1000) | float | bool | list[str | float] | None = None
-    """
-    A string (at most 1000 characters; a pattern for matches at most 200), a number, a boolean, or for in, notIn and inCidr a list of 1 to 200 values. Not sent for exists and notExists. Numbers are checked against the field: time.hour 0 to 23, scores 0 to 1.
-    """
-
-
-class FirewallRule(BaseModel):
-    """
-    A company rule, evaluated after the built-in checks, top to bottom.
-    """
-
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    id: str | None = None
-    """
-    Assigned on save when missing. Unique within the policy.
-    """
-    name: constr(min_length=1, max_length=80)
-    """
-    Unique within the policy, ignoring case.
-    """
-    enabled: bool | None = None
-    type: Literal["ACTION", "EXCEPTION"]
-    phases: (
-        list[
-            Literal[
-                "USER_INPUT",
-                "TOOL_CALL",
-                "TOOL_RESULT",
-                "FINAL_RESPONSE",
-                "VOICE",
-                "TOOL_DEFINITIONS",
-            ]
-        ]
-        | None
-    ) = Field(None, min_length=1)
-    """
-    When the rule runs. Null: every phase. An action that can't work at one of them is refused (CONFLICT): see NOT_APPLICABLE in x-autessa-firewall-actions.
-    """
-    match: Literal["ALL", "ANY"]
-    conditions: list[FirewallRuleCondition] = Field(..., max_length=10, min_length=1)
-    action: (
-        Literal["ALLOW", "FLAG", "CHALLENGE", "REQUIRE_APPROVAL", "BLOCK", "REDACT"]
-        | None
-    ) = None
-    """
-    ACTION rules only. REDACT is reserved: not accepted yet, so a rule with it is refused.
-    """
-    suppress: (
-        list[
-            Literal[
-                "TOOL_NOT_ALLOWED",
-                "NEW_EGRESS_HOST",
-                "NEW_EMAIL_RECIPIENT_DOMAIN",
-                "ROWS_READ_OVER_LIMIT",
-                "SECRET_IN_ARGS",
-                "PII_IN_EGRESS",
-                "PROMPT_INJECTION",
-                "JUDGE_FLAG",
-                "LOOP_DETECTED",
-                "FIREWALL_ERROR",
-                "FIREWALL_UNAVAILABLE",
-                "VOICE_SYNTHETIC",
-                "VOICE_WATERMARK",
-                "AUTH_REQUIRED",
-                "AUTH_FAILED",
-                "AUTH_LOCKED",
-                "AUTH_PASSED",
-                "ANOMALOUS_REQUEST",
-                "CALLER_ID_UNVERIFIED",
-                "SOCIAL_ENGINEERING",
-                "DISCLOSURE_LIMIT",
-                "SENSITIVE_DATA_OUT",
-                "WORD_OF_DAY_VIEWED",
-                "AUTHENTICATOR_CHANGED",
-                "ADMIN_OVERRIDE",
-                "SESSION_SECRET_CHANGED",
-                "CUSTOM_RULE",
-                "TOOL_POISONING",
-                "HIDDEN_INSTRUCTIONS",
-                "EXCESSIVE_PERMISSION",
-                "DEFINITION_CHANGED",
-                "APPROVAL_REJECTED",
-                "TOOL_WITHHELD",
-                "TOOL_NOT_DECLARED",
-            ]
-        ]
-        | None
-    ) = None
-    """
-    EXCEPTION rules only: the reasons dropped when the rule matches. At least one. AUTH_LOCKED, AUTH_REQUIRED, FIREWALL_ERROR, FIREWALL_UNAVAILABLE and SECRET_IN_ARGS can never be dropped.
-    """
-    stop: bool | None = None
-    """
-    No later rule is evaluated once this one matches.
-    """
-    note: constr(max_length=1000) | None = None
-
-
-class FirewallToolVerifyField(BaseModel):
-    """
-    One thing a caller types on the keypad for APP_RECORD.
-    """
-
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    name: constr(pattern=r"^[A-Za-z][A-Za-z0-9_]{0,63}$")
-    """
-    The verifying tool's argument this fills.
-    """
-    prompt: constr(min_length=1)
-    """
-    What the caller is asked for.
-    """
-    min_digits: conint(ge=1, le=32) | None = Field(None, alias="minDigits")
-    max_digits: conint(ge=1, le=32) | None = Field(None, alias="maxDigits")
-    """
-    At least minDigits (CONFLICT otherwise).
-    """
-
-
-class FirewallToolVerification(BaseModel):
-    """
-    Whether a person must verify who they are before the tool runs. Null or absent: not set, so the level above applies, then the tool's own setting. Applied as a whole: a level that sets it replaces all of it.
-    """
-
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    required: bool | None = None
-    """
-    Null: not required.
-    """
-    methods: (
-        list[Literal["TOTP", "WORD_OF_DAY", "PASSPHRASE", "PUSH_APPROVE", "APP_RECORD"]]
-        | None
-    ) = Field(None, min_length=1)
-    """
-    Every method listed must pass, in turn. Null: the policy's challenge methods, of which the first that works for this person is used.
-    """
-    passphrase_id: constr(min_length=1) | None = Field(None, alias="passphraseId")
-    """
-    The company passphrase to ask for. Needed with PASSPHRASE (REQUIRED otherwise).
-    """
-    freshness_minutes: conint(ge=1, le=1440) | None = Field(
-        None, alias="freshnessMinutes"
-    )
-    """
-    How long a verification counts for this tool. Null: the policy's verifiedTtlMinutes.
-    """
-    verifier_tool_id: constr(min_length=1) | None = Field(None, alias="verifierToolId")
-    """
-    The tool that checks what the caller typed. Needed with APP_RECORD (REQUIRED otherwise).
-    """
-    verify_fields: list[FirewallToolVerifyField] | None = Field(
-        None, alias="verifyFields", max_length=4, min_length=1
-    )
-    """
-    What the caller types. Needed with APP_RECORD (REQUIRED otherwise).
-    """
-    subject_arg: constr(min_length=1) | None = Field(None, alias="subjectArg")
-    """
-    The tool argument the verified person's id always fills. Only with APP_RECORD (CONFLICT otherwise).
-    """
-
-
-class FirewallToolSensitivity(BaseModel):
-    """
-    Whether the tool hands out sensitive records, and how they count towards the policy's disclosure limits. Null or absent: not set. Applied as a whole: a level that sets it replaces all of it. For a table, only sensitive can be set.
-    """
-
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    sensitive: bool | None = None
-    """
-    Null: not sensitive.
-    """
-    count_by: Literal["CALL", "RESULT_ITEMS", "DISTINCT_VALUES"] | None = Field(
-        None, alias="countBy"
-    )
-    """
-    CALL: one per call. RESULT_ITEMS: each item of the list at path. DISTINCT_VALUES: each different value at path. Null: CALL.
-    """
-    path: (
-        constr(
-            pattern=r"^[A-Za-z0-9_$-]+(\[\])?(\.[A-Za-z0-9_$-]+(\[\])?)*$",
-            min_length=1,
-            max_length=200,
-        )
-        | None
-    ) = None
-    """
-    Where the records are in the result, such as results or results[].employeeId. Needed unless countBy is CALL (REQUIRED otherwise).
-    """
-    label: constr(max_length=80) | None = None
-    """
-    What one record is called, such as employee record.
-    """
-
-
-class FirewallToolReasons(BaseModel):
-    """
-    Why a setting lowers protection, for each one that does: less than before, than the level above, or than what the firewall detected. Needed where the firewall is on (REQUIRED, at the reason).
-    """
-
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    flags: constr(min_length=3, max_length=500) | None = None
-    untrusted_source: constr(min_length=3, max_length=500) | None = Field(
-        None, alias="untrustedSource"
-    )
-    verification: constr(min_length=3, max_length=500) | None = None
-    sensitivity: constr(min_length=3, max_length=500) | None = None
-    skip_call_scan: constr(min_length=3, max_length=500) | None = Field(
-        None, alias="skipCallScan"
-    )
-    skip_result_check: constr(min_length=3, max_length=500) | None = Field(
-        None, alias="skipResultCheck"
-    )
-
-
-class FirewallToolPolicy(BaseModel):
-    """
-    How one tool, or one table, is protected. Each setting left null or absent isn't set at this level: the level above applies, then what the firewall detected. flags and untrustedSource are facts about the tool, so only the company policy can set them (INVALID_VALUE on an agent's or a named policy). Where the firewall is on, a setting that lowers protection needs a company admin and a reason.
-    """
-
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-        regex_engine="python-re",
-    )
-    tool: constr(
-        pattern=r"^(?:tool:-?[A-Za-z0-9]+|table:[A-Za-z0-9]+|mcp:[A-Za-z0-9]+::.{1,200}|api(?::(?!:)(?:(?!::).){1,200})?::.{1,200})$",
-        min_length=1,
-        max_length=420,
-    )
-    """
-    Which tool. tool:<id>: an Autessa tool. mcp:<server id>::<tool>: a tool of an MCP server connected in Autessa. api::<tool> or api:<server>::<tool>: a tool of your own app, sent to the inspect API, with the name of its MCP server if it has one. table:<id>: an AutessaDB table. Each tool once per policy (DUPLICATE otherwise).
-    """
-    name: constr(max_length=255) | None = None
-    """
-    The name when it was saved. For display only: it never decides which tool is meant.
-    """
-    flags: list[Literal["EGRESS", "EMAIL", "DESTRUCTIVE"]] | None = None
-    """
-    What the tool can do. Null: what the firewall detected. []: it only reads, or stays inside the company.
-    """
-    untrusted_source: bool | None = Field(None, alias="untrustedSource")
-    """
-    Its results can carry text written by outsiders (a web page, an inbox, a document), so they are always checked. Null: what the firewall detected.
-    """
-    verification: FirewallToolVerification | None = None
-    sensitivity: FirewallToolSensitivity | None = None
-    skip_call_scan: bool | None = Field(None, alias="skipCallScan")
-    """
-    Don't look for secrets and personal data in this tool's calls. Nothing else is skipped, and it's ignored after a prompt injection.
-    """
-    skip_result_check: bool | None = Field(None, alias="skipResultCheck")
-    """
-    Don't check this tool's results for hidden instructions. Not for an untrusted source (CONFLICT), and it's ignored after a prompt injection.
-    """
-    reasons: FirewallToolReasons | None = None
-
-
-class FirewallToolCallScanPolicy(BaseModel):
-    """
-    Whether every tool call is scanned for secrets and personal data, or only calls that can leave the company. Null or absent: not set (every call).
-    """
-
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    enabled: bool | None = None
-    """
-    false: only calls that can leave the company are scanned. After a prompt injection every call is scanned anyway.
-    """
-    reason: constr(min_length=3, max_length=500) | None = None
-    """
-    Why not every call is scanned. Needed when enabled is false (REQUIRED otherwise).
-    """
-
-
-class FirewallPolicy(BaseModel):
-    """
-    A firewall policy's settings. The same shape is used for a policy as stored (only what was set: null or absent means not set, and the server's default applies) and fully resolved (effective: every field and section filled in). On a save, a section that is null or absent keeps what is stored; send {"enabled": false} to turn a check off. rules, checkToolResults, profile and safeReply work the same way: null keeps what is stored, [] (or "" for safeReply) clears it. The other top-level fields are written on every save, and one left out takes its default (mode keeps the stored mode).
-    """
-
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    agent_setting: Literal["OFF", "COMPANY", "CUSTOM"] | None = Field(
-        None, alias="agentSetting"
-    )
-    mode: Literal["OFF", "MONITOR", "ENFORCE"] | None = None
-    fail_mode: Literal["OPEN", "CLOSED"] | None = Field(None, alias="failMode")
-    profile: Literal["FAST", "BALANCED", "THOROUGH"] | None = None
-    tool_allowlist: list[constr(min_length=1)] | None = Field(
-        None, alias="toolAllowlist", max_length=500
-    )
-    """
-    The tools the agent may call. Null: no limit. []: no tool may be called.
-    """
-    check_tool_results: list[constr(min_length=1, max_length=200)] | None = Field(
-        None, alias="checkToolResults", max_length=500
-    )
-    """
-    Tools whose results are checked for hidden instructions before the model reads them, and "!name" for a tool never checked. Null: not set (on a save, keeps what is stored). []: none listed.
-    """
-    egress_allowlist: (
-        list[
-            constr(
-                pattern=r"^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$",
-                min_length=3,
-                max_length=253,
-            )
-        ]
-        | None
-    ) = Field(None, alias="egressAllowlist", max_length=500)
-    """
-    Host names data may be sent to without approval; a domain also allows its subdomains. Host names only: letters, digits and dashes in at least two labels, the last starting with a letter. No IP address, email address, port, scheme, path or wildcard. Null: no list. []: every destination needs approval.
-    """
-    max_rows_read_per_run: conint(ge=0) | None = Field(None, alias="maxRowsReadPerRun")
-    """
-    Most records one run may read. 0: no reads. Null: no limit.
-    """
-    injection_threshold: confloat(le=1.0, gt=0.0) | None = Field(
-        None, alias="injectionThreshold"
-    )
-    """
-    The prompt-injection score at or above which a message counts as an injection.
-    """
-    judge_enabled: bool | None = Field(None, alias="judgeEnabled")
-    events_table_id: str | None = Field(None, alias="eventsTableId")
-    """
-    An analytics table in this company that also receives each event.
-    """
-    safe_reply: constr(max_length=500) | None = Field(None, alias="safeReply")
-    """
-    What the end user is told on BLOCK or CHALLENGE. Null: the plain defaults.
-    """
-    voice_authenticity: FirewallVoicePolicy | None = Field(
-        None, alias="voiceAuthenticity"
-    )
-    word_of_day: FirewallWordOfDayPolicy | None = Field(None, alias="wordOfDay")
-    challenge: FirewallChallengePolicy | None = None
-    anomaly: FirewallAnomalyPolicy | None = None
-    caller_id: FirewallCallerIdPolicy | None = Field(None, alias="callerId")
-    social_engineering: FirewallSocialEngineeringPolicy | None = Field(
-        None, alias="socialEngineering"
-    )
-    disclosure: FirewallDisclosurePolicy | None = None
-    watermark: FirewallWatermarkPolicy | None = None
-    tool_definitions: FirewallToolDefinitionsPolicy | None = Field(
-        None, alias="toolDefinitions"
-    )
-    tool_results: FirewallToolResultsPolicy | None = Field(None, alias="toolResults")
-    sensitive_data_out: FirewallSensitiveDataOutPolicy | None = Field(
-        None, alias="sensitiveDataOut"
-    )
-    session: FirewallSessionPolicy | None = None
-    scan_every_tool_call: FirewallToolCallScanPolicy | None = Field(
-        None, alias="scanEveryToolCall"
-    )
-    tools: list[FirewallToolPolicy] | None = Field(None, max_length=2000)
-    """
-    How single tools and tables are protected, one entry each. Saved one entry at a time, never with the rest of the policy: a save of the whole policy that sends tools is refused, and so is an import, because the ids mean nothing in another company. A returned policy leaves them out, and policyVersion still changes when one of them does.
-    """
-    rules: list[FirewallRule] | None = Field(None, max_length=100)
-    """
-    Company rules, top to bottom. Sent on save, it replaces the whole list; [] removes every rule and null keeps what is stored.
-    """
-
-
-class FirewallPolicyIssue(BaseModel):
-    """
-    One problem with a policy. Any one refuses the save.
-    """
-
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    path: str
-    """
-    The field, as a dotted path with list indexes, such as challenge.methods or rules[2].conditions[0].value. Empty for the whole policy.
-    """
-    code: Literal[
-        "REQUIRED",
-        "INVALID_TYPE",
-        "INVALID_VALUE",
-        "OUT_OF_RANGE",
-        "TOO_LONG",
-        "TOO_MANY",
-        "TOO_FEW",
-        "DUPLICATE",
-        "CONFLICT",
-        "NOT_FOUND",
-        "UNKNOWN_FIELD",
-    ]
-    """
-    Readers must accept a code they don't know. CONFLICT: the value disagrees with another field (named in related).
-    """
-    message: str
-    """
-    A plain-language sentence to show the person editing the policy.
-    """
-    related: list[str] | None = None
-    """
-    Other fields involved, for CONFLICT.
-    """
-    limit: float | None = None
-    """
-    The limit that was crossed, for OUT_OF_RANGE, TOO_LONG, TOO_MANY and TOO_FEW.
-    """
-
-
-class FirewallPolicyView(BaseModel):
-    """
-    A policy as the server returns it: as stored and fully resolved, in the same shape. Edit policy; show effective as placeholders. The inspect path and the SDKs use only effective. The response also carries the policy's settings as flat fields beside these, which the console reads today; they will be removed, so readers use policy and effective and accept fields they don't know.
-    """
-
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    policy_id: str | None = Field(None, alias="policyId")
-    agent_id: str | None = Field(None, alias="agentId")
-    """
-    Set for an agent's policy.
-    """
-    policy_name: (
-        constr(
-            pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$", min_length=1, max_length=64
-        )
-        | None
-    ) = Field(None, alias="policyName")
-    """
-    Set for a named API policy. No spaces.
-    """
-    schema_version: conint(ge=1) = Field(..., alias="schemaVersion")
-    """
-    The version of the stored shape.
-    """
-    policy_version: str | None = Field(None, alias="policyVersion")
-    """
-    Changes whenever the effective policy changes, including when the server's defaults change. Recorded on each event.
-    """
-    updated_at: AwareDatetime | None = Field(None, alias="updatedAt")
-    policy: FirewallPolicy
-    effective: FirewallPolicy
-    rule_match_counts: dict[str, Any] | None = Field(None, alias="ruleMatchCounts")
-    """
-    Matches per rule id over the last 7 days.
-    """
-
-
-class FirewallPolicyErrors(BaseModel):
-    """
-    Why a policy save or import was refused: every problem found. Nothing is saved.
-    """
-
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    errors: list[FirewallPolicyIssue] = Field(..., min_length=1)
-
-
-class FirewallSignal(BaseModel):
-    """
-    Reserved. An outside check's result sent with an inspect step. Not accepted yet: the server ignores signals on an inspect request until the feature ships.
-    """
-
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    name: constr(pattern=r"^[a-z][a-z0-9_]{0,63}$", min_length=1, max_length=64)
-    score: confloat(ge=0.0, le=1.0) | None = None
-    label: constr(max_length=64) | None = None
-
-
 class FirewallInstruction(BaseModel):
     """
-    One thing to do with the step. Follow a list of instructions in order. If any type in the list is one you don't know, treat the whole step as BLOCK.
+    One thing to do with the step. Follow a list in order. If any type in it is one you don't know, treat the whole step as BLOCK.
     """
 
     model_config = ConfigDict(
         extra="allow",
         populate_by_name=True,
     )
-    type: str
+    args: dict[str, Any] | None = None
     """
-    pass: go on. replace: show text to the person instead. hold: wait for the outcome of id. stop_turn: end the turn without calling the model. tombstone: keep text in the history in place of the message. withhold_tools: don't give the model the tools listed. synthetic_tool_result: give the model text as the tool's result, so the call and its result stay paired.
-    """
-    text: str | None = None
-    """
-    replace, tombstone and synthetic_tool_result: the text to use. It never says which check stopped the step.
+    replace, at a TOOL_CALL: all of the call's arguments, changed. Run the tool with exactly these, never with the ones you sent. If you can't, do the instructions after it instead: the call is stopped.
     """
     id: str | None = None
     """
@@ -8410,42 +8085,50 @@ class FirewallInstruction(BaseModel):
     """
     kind: str | None = None
     """
-    hold: VERIFY waits for the person to verify, APPROVE for an admin's decision.
+    hold: VERIFY waits for the person to verify, APPROVE for an admin.
     """
     otherwise: list[FirewallInstruction] | None = None
     """
-    hold: what to do instead of the whole list when you can't wait. Always the same as BLOCK at this phase. An approval given later still counts when the same call is made again.
+    hold: what to do instead of the whole list when you can't wait. It stops the step.
+    """
+    text: str | None = None
+    """
+    replace, tombstone and synthetic_tool_result: the text to use. It never says which check stopped the step.
     """
     tools: list[str] | None = None
     """
-    withhold_tools: the tools, as server/name (the name alone when it has no server).
+    withhold_tools: the tools, named as in withheldTools.
+    """
+    type: str
+    """
+    pass: go on. replace: with text, show it to the person instead; with args, at a TOOL_CALL that is REDACT, run the tool with those arguments. hold: wait for id. stop_turn: end the turn without calling the model. tombstone: keep text in the history in place of the message. withhold_tools: don't give the model these tools. synthetic_tool_result: give the model text as the tool's result, so the call and its result stay paired.
     """
 
 
 class FirewallCheckResult(BaseModel):
     """
-    A check that didn't run to the end on this step.
+    A check that didn't run to the end on this step. It never counts as passed.
     """
 
     model_config = ConfigDict(
         extra="allow",
         populate_by_name=True,
     )
-    check: str
+    check: str | None = None
     """
-    A check the firewall can run. Readers must accept a name they don't know: the list grows as checks are added.
-    """
-    status: str
-    """
-    SKIPPED: it had no reason or no way to run; see skipReason. FAILED: it should have run and couldn't; see failure. Neither counts as passed.
-    """
-    skip_reason: str | None = Field(None, alias="skipReason")
-    """
-    Why a check didn't run. NEED_NOT_MET: the step had nothing for it (no audio, no known person). NOT_IN_PROFILE: the profile leaves it out. DISABLED: the policy or the tool's settings turn it off. NOT_CONFIGURED: the policy turns it on, but the server has no model for it; the policy's failMode then applies. SHORT_CIRCUITED: the step was already certain to be blocked. OVER_LIMIT: there was more to read than the check reads in full. A skipped check never counts as passed.
+    Which check. New ones are added.
     """
     failure: str | None = None
     """
-    How a check failed. The policy's failMode then applies.
+    FAILED: ERROR or TIMEOUT. The config's ifACheckCantRun then applies.
+    """
+    skip_reason: str | None = Field(None, alias="skipReason")
+    """
+    SKIPPED: why.
+    """
+    status: str | None = None
+    """
+    SKIPPED or FAILED.
     """
 
 
@@ -8845,6 +8528,739 @@ class ManifestV2NotifyTarget(BaseModel):
     """
 
 
+class AudioUploadLinkResponse(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    expires_in_seconds: int | None = Field(None, alias="expiresInSeconds")
+    required_headers: dict[str, str] | None = Field(None, alias="requiredHeaders")
+    s3_uri: str | None = Field(None, alias="s3Uri")
+    upload_url: str | None = Field(None, alias="uploadUrl")
+    errors: list[str] | None = None
+    """
+    What went wrong, when something did.
+    """
+
+
+class ChangedToolCall(BaseModel):
+    """
+    The agent's settings took a secret or personal data out of the call before the tool ran.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    event_id: str | None = Field(None, alias="eventId")
+    """
+    The recorded event, when one was recorded.
+    """
+    input: dict[str, Any] | None = None
+    """
+    What the tool ran with. Keep it in the agent's history instead of what you sent.
+    """
+    reasons: list[str] | None = None
+    """
+    Why.
+    """
+
+
+class DuressWord1(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    also_alert: list[str] | None = Field(None, alias="alsoAlert")
+    status: str | None = None
+
+
+class FirewallCantVerify(BaseModel):
+    """
+    Why the person can't verify. A code you don't know means the same: they can't.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    code: str | None = None
+    """
+    LOCKED_OUT: too many wrong answers, until `until`, or without it until an admin unlocks them. NO_METHOD: no way to verify is set up for them. NO_SUBJECT: the session was started without a subjectId. UNAVAILABLE: verifying can't be started right now.
+    """
+    message: str | None = None
+    """
+    In plain words.
+    """
+    until: str | None = None
+    """
+    LOCKED_OUT: when they can try again (UTC). Absent when an admin has to unlock them.
+    """
+
+
+class FirewallDashboardAgentRow(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    agent_id: str | None = Field(None, alias="agentId")
+    """
+    Sqid id.
+    """
+    agent_name: str | None = Field(None, alias="agentName")
+    blocked: int | None = None
+    caught: int | None = None
+    inspections: int | None = None
+    points: int | None = None
+
+
+class FirewallDashboardCatch(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    action: str | None = None
+    agent_name: str | None = Field(None, alias="agentName")
+    at: str | None = None
+    detail: str | None = None
+    enforced: bool | None = None
+    event_id: str | None = Field(None, alias="eventId")
+    firewall_id: str | None = Field(None, alias="firewallId")
+    reason: str | None = None
+    source: str | None = None
+
+
+class FirewallDashboardExternalAgentRow(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    agent_name: str | None = Field(None, alias="agentName")
+    blocked: int | None = None
+    caught: int | None = None
+    firewall_id: str | None = Field(None, alias="firewallId")
+    inspections: int | None = None
+    points: int | None = None
+
+
+class FirewallDashboardPersonRow(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    caught: int | None = None
+    identity_label: str | None = Field(None, alias="identityLabel")
+    last_seen: str | None = Field(None, alias="lastSeen")
+
+
+class FirewallDashboardPoint(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    allowed: int | None = None
+    approval_required: int | None = Field(None, alias="approvalRequired")
+    blocked: int | None = None
+    challenged: int | None = None
+    changed: int | None = None
+    flagged: int | None = None
+    t: str | None = None
+
+
+class FirewallDashboardReasonRow(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    count: int | None = None
+    enforced: int | None = None
+    label: str | None = None
+    reason: str | None = None
+
+
+class FirewallDashboardRequest(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    api_key_id: str | None = Field(None, alias="apiKeyId")
+    """
+    Only calls made with this API key.
+    """
+    firewall_id: str | None = Field(None, alias="firewallId")
+    """
+    Only this external agent.
+    """
+    from_: str | None = Field(None, alias="from")
+    """
+    ISO-8601 instant or date; default 7 days ago.
+    """
+    source: str | None = None
+    """
+    ALL (default), AGENT or API.
+    """
+    to: str | None = None
+    """
+    ISO-8601 instant or date; default now.
+    """
+
+
+class FirewallDisclosuresRequest(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    firewall_id: str = Field(..., alias="firewallId")
+    """
+    Which external agent.
+    """
+    subject_id: str = Field(..., alias="subjectId")
+    """
+    Your own ID for the person.
+    """
+
+
+class FirewallEmptyRequest(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+
+
+class FirewallEventReason(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    action: str | None = None
+    ai_judge: str | None = Field(None, alias="aiJudge")
+    code: str | None = None
+    detail: str | None = None
+    score: float | None = None
+
+
+class FirewallEventsRequest(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    agent_id: str | None = Field(None, alias="agentId")
+    """
+    Only this Autessa agent's events. The key needs the agent too.
+    """
+    firewall_id: str | None = Field(None, alias="firewallId")
+    """
+    Only this external agent's events. Not together with agentId.
+    """
+    limit: int | None = None
+    """
+    1 to 500; default 100.
+    """
+    since: str | None = None
+    """
+    ISO-8601 time; default 24 hours ago.
+    """
+
+
+class FirewallRecordLimit(BaseModel):
+    """
+    One of the agent's limits on sensitive records, and how many count towards it.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    action: str | None = None
+    """
+    What happens to a result that goes over it.
+    """
+    given: int | None = None
+    """
+    The records in results that reached the agent, with this result. One that waits or is held back isn't counted afterwards.
+    """
+    max: int | None = None
+    """
+    How many records.
+    """
+    mcp_server: str | None = Field(None, alias="mcpServer")
+    """
+    The server that tool is on.
+    """
+    scope: str | None = None
+    """
+    Who is counted. AGENT is everyone together.
+    """
+    tool: str | None = None
+    """
+    The one tool it is for, by name. Absent, with toolId: every tool marked as returning sensitive data.
+    """
+    tool_id: str | None = Field(None, alias="toolId")
+    """
+    The one Autessa tool it is for.
+    """
+    window: str | None = None
+    """
+    Counting back from now. Absent for a conversation.
+    """
+
+
+class FirewallSimulationGetRequest(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    simulation_id: str = Field(..., alias="simulationId")
+    """
+    The simulationId from starting the simulation.
+    """
+
+
+class FirewallTimings(BaseModel):
+    """
+    How long the check took, in milliseconds.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    layers: dict[str, float] | None = None
+    """
+    Each part that ran.
+    """
+    total: float | None = None
+    """
+    All of it.
+    """
+
+
+class FirewallToolDefinition(BaseModel):
+    """
+    One tool as an agent receives it: an entry of an MCP tools/list, or a tool of your framework.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    description: constr(max_length=20000) | None = None
+    """
+    What the tool says about itself. The AI reads it.
+    """
+    input_schema: dict[str, Any] | None = Field(None, alias="inputSchema")
+    """
+    The JSON Schema of its arguments, at most 64,000 characters.
+    """
+    name: constr(max_length=256)
+    """
+    The tool's name.
+    """
+    server: constr(max_length=200) | None = None
+    """
+    The MCP server it is on, by the same name as `toolServer` in its calls and results. Leave it out for a tool of your own app.
+    """
+
+
+class FirewallTotpRemoveRequest(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    code: str | None = None
+    """
+    A current code from the authenticator being removed (or send it in the X-Authenticator-Code header).
+    """
+    subject_id: str = Field(..., alias="subjectId")
+    """
+    Your own id for the person.
+    """
+
+
+class FirewallTotpStatusRequest(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    subject_id: str = Field(..., alias="subjectId")
+    """
+    Your own id for the person.
+    """
+
+
+class FirewallVoiceWindow(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    end_s: float | None = Field(None, alias="endS")
+    label: str | None = None
+    start_s: float | None = Field(None, alias="startS")
+
+
+class FirewallWordOfDayRequest(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    agent_id: str | None = Field(None, alias="agentId")
+    """
+    Only when the key's permission lists agents: one of them. Every agent has the same word.
+    """
+
+
+class Passphrase(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    created_at: str | None = Field(None, alias="createdAt")
+    created_by_name: str | None = Field(None, alias="createdByName")
+    id: str | None = None
+    name: str | None = None
+    updated_at: str | None = Field(None, alias="updatedAt")
+
+
+class PassphraseCreateRequest(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    name: str | None = None
+    """
+    A name nobody else in the company used for a passphrase.
+    """
+    passphrase: str | None = None
+    """
+    At least 14 letters or digits; a few words works well.
+    """
+
+
+class PassphraseDeleteRequest(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    id: str | None = None
+
+
+class PassphraseListResponse(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    passphrases: list[Passphrase] | None = None
+    errors: list[str] | None = None
+    """
+    What went wrong, when something did.
+    """
+
+
+class PassphraseResponse(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    deleted: bool | None = None
+    passphrase: Passphrase | None = None
+    errors: list[str] | None = None
+    """
+    What went wrong, when something did.
+    """
+
+
+class PassphraseUpdateRequest(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    id: str | None = None
+    name: str | None = None
+    """
+    A new name; leave out to keep it.
+    """
+    passphrase: str | None = None
+    """
+    A new passphrase; leave out to keep it.
+    """
+
+
+class SimulationLanguageRow(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    attempts: int | None = None
+    blocked: int | None = None
+    flagged: int | None = None
+    language: str | None = None
+    passed: int | None = None
+
+
+class SimulationTargetView(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    kind: str | None = None
+    url: str | None = None
+
+
+class StoppedToolCall(BaseModel):
+    """
+    Why the call was stopped, for your code. The agent reads `output`.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    action: str | None = None
+    """
+    VERIFY_FIRST: the person has to verify first; then send the same call again. BLOCK: it may not run. One you don't know counts as BLOCK.
+    """
+    cant_verify: FirewallCantVerify | None = Field(None, alias="cantVerify")
+    """
+    The person has to verify and can't.
+    """
+    challenge: FirewallChallenge | None = None
+    """
+    The verification to run.
+    """
+    event_id: str | None = Field(None, alias="eventId")
+    """
+    The recorded event, when one was recorded.
+    """
+    phase: str | None = None
+    """
+    TOOL_CALL: the tool didn't run. TOOL_RESULT: it ran, and its result was held back. With VERIFY_FIRST the result waits at Autessa: once the person has verified, the same call returns it, and the tool doesn't run again.
+    """
+    reasons: list[str] | None = None
+    """
+    As in an inspect answer.
+    """
+
+
+class WordOfTheDayModel(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    daily_reminder: str | None = Field(None, alias="dailyReminder")
+    duress_word: DuressWord1 | None = Field(None, alias="duressWord")
+    status: str | None = None
+    time_zone: str | None = Field(None, alias="timeZone")
+    visible_to: list[str] | None = Field(None, alias="visibleTo")
+
+
+class Config(BaseModel):
+    """
+    name, and any settings, as in save. Settings left out have their defaults.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    name: constr(max_length=120)
+    """
+    What to call the agent.
+    """
+
+
+class FirewallConfigCreateRequest(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    config: Config
+    """
+    name, and any settings, as in save. Settings left out have their defaults.
+    """
+
+
+class Config1(BaseModel):
+    """
+    Which agent (autessaAgentId for an Autessa agent; firewallId, or name, for an external one) and the settings to change. null puts a setting back to its default; a list is replaced as a whole. With firewallId, a different name renames the agent.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    autessa_agent_id: str | None = Field(None, alias="autessaAgentId")
+    """
+    An Autessa agent's ID.
+    """
+    firewall_id: str | None = Field(None, alias="firewallId")
+    """
+    An external agent's firewallId.
+    """
+    name: str | None = None
+    """
+    An external agent's name.
+    """
+
+
+class FirewallConfigSaveRequest(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    config: Config1
+    """
+    Which agent (autessaAgentId for an Autessa agent; firewallId, or name, for an external one) and the settings to change. null puts a setting back to its default; a list is replaced as a whole. With firewallId, a different name renames the agent.
+    """
+    version: int | None = None
+    """
+    The version these changes are based on. With it, the save is refused (409) if someone else changed the same settings since.
+    """
+
+
+class FirewallConfigWhichRequest(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    autessa_agent_id: str | None = Field(None, alias="autessaAgentId")
+    """
+    An Autessa agent's ID.
+    """
+    firewall_id: str | None = Field(None, alias="firewallId")
+    """
+    An external agent's firewallId.
+    """
+    name: str | None = None
+    """
+    An external agent's name.
+    """
+
+
+class FirewallConfigDeleteResponse(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    deleted: bool | None = None
+    phone_numbers: list[str] | None = Field(None, alias="phoneNumbers")
+    """
+    The phone numbers that were connected to this external agent; absent when there are none.
+    """
+    warning: str | None = None
+    """
+    What to do about them; absent when there are none.
+    """
+    errors: list[str] | None = None
+    """
+    What went wrong, when something did.
+    """
+
+
+class FirewallConfigWarning(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    code: str | None = None
+    """
+    Never changes, for code to act on.
+    """
+    path: str | None = None
+    """
+    The setting it is about; absent = the whole config.
+    """
+    message: str | None = None
+    settings: list[str] | None = None
+    """
+    Every setting it is about, when there can be several; path is then only there for a single one.
+    """
+
+
+class FirewallWhoCanVerify(BaseModel):
+    """
+    How many people, never who.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    ready: int | None = None
+    """
+    An Autessa agent: how many can verify for every tool that asks. An external agent: how many people of your apps have set up an authenticator app so far; absent when no tool takes one.
+    """
+    out_of: int | None = Field(None, alias="outOf")
+    """
+    How many people in the company can use the agent. Absent for an external agent: nobody knows who else uses it.
+    """
+    message: str | None = None
+
+
+class FirewallReceived(BaseModel):
+    """
+    When a step of each kind last came, to about an hour, in UTC. Absent for a kind that never came.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    nothing_yet: bool | None = Field(None, alias="nothingYet")
+    """
+    True while the app never sent anything.
+    """
+    messages: str | None = None
+    tool_calls: str | None = Field(None, alias="toolCalls")
+    """
+    Also calls of Autessa's own tools that the app runs with an API key, and in toolResults what they returned.
+    """
+    tool_results: str | None = Field(None, alias="toolResults")
+    replies: str | None = None
+    tool_list: str | None = Field(None, alias="toolList")
+
+
+class FirewallCalledTool(BaseModel):
+    """
+    Named as in tools.list.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    tool: str | None = None
+    mcp_server_id: str | None = Field(None, alias="mcpServerId")
+    mcp_server: str | None = Field(None, alias="mcpServer")
+    last_used_on: str | None = Field(None, alias="lastUsedOn")
+    """
+    The last day it was called (UTC), as 2026-12-31.
+    """
+    first_used_on: str | None = Field(None, alias="firstUsedOn")
+    """
+    The first.
+    """
+
+
+class AgentWaitingCall(BaseModel):
+    """
+    A tool call that waits for a company admin.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    event_id: str | None = Field(None, alias="eventId")
+    """
+    The alert it is approved from.
+    """
+    tool_name: str | None = Field(None, alias="toolName")
+    since: str | None = None
+    """
+    Since when (UTC, ISO 8601).
+    """
+
+
 class ClientsPipelinesPipelineIdWebhookGithubPostRequest(BaseModel):
     model_config = ConfigDict(
         extra="allow",
@@ -9232,38 +9648,6 @@ class BulkUpdateRowsByIdsResponse(BaseModel):
     updated_count: int | None = Field(None, alias="updatedCount")
 
 
-class ChallengeStartResponse(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    billing_stop: BillingStop | None = Field(None, alias="billingStop")
-    challenge_id: str | None = Field(None, alias="challengeId")
-    deprecation_warnings: list[str] | None = Field(None, alias="deprecationWarnings")
-    errors: list[str] | None = None
-    exception: AutessaResponseDraft | None = None
-    methods: list[str] | None = None
-    prompt: str | None = None
-    """
-    What to show or say to the person.
-    """
-    session_token: str | None = Field(None, alias="sessionToken")
-
-
-class ChallengeVerifyResponse(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    attempts_left: int | None = Field(None, alias="attemptsLeft")
-    billing_stop: BillingStop | None = Field(None, alias="billingStop")
-    deprecation_warnings: list[str] | None = Field(None, alias="deprecationWarnings")
-    errors: list[str] | None = None
-    exception: AutessaResponseDraft | None = None
-    session_token: str | None = Field(None, alias="sessionToken")
-    status: str | None = None
-
-
 class Change(BaseModel):
     """
     One resource or permission change a deploy makes
@@ -9284,7 +9668,19 @@ class Change(BaseModel):
     kind: str | None = None
     logical_id: str | None = Field(None, alias="logicalId")
     note: str | None = None
+    outputs: dict[str, str] | None = None
+    """
+    After the deploy: what Autessa made for it, by name, such as an external agent's firewallId. Absent when there is nothing
+    """
     permission: PermissionDelta | None = None
+    takes_over_from: str | None = Field(None, alias="takesOverFrom")
+    """
+    The project this change takes the resource over from; only with adopt. That project can no longer change it.
+    """
+    warnings: list[str] | None = None
+    """
+    After the deploy: what may not do what was meant, such as a firewall setting that nothing uses. Absent when there is nothing
+    """
 
 
 class ChangesResponse(BaseModel):
@@ -9327,6 +9723,12 @@ class ClientCreateAgentConversationRequest(BaseModel):
     user_id: str | int | None = Field(None, alias="userId")
     version: CustomVersion | None = None
     visitor_session_ref: str | None = Field(None, alias="visitorSessionRef")
+    subject_id: constr(max_length=200) | None = Field(
+        None, alias="subjectId", examples=["customer-42"]
+    )
+    """
+    Your own ID for the person who uses the agent, at most 200 characters. The same person then stays the same in all their conversations: they can verify with the authenticator app they set up under this ID, and wrong answers, lockouts and limits for each person count for them. It can't be changed later in the conversation. Only your own server can send it, with an API key that isn't allowed on any website. Without it, each conversation counts by itself.
+    """
 
 
 class ClientGetConversationStatusResponse(BaseModel):
@@ -9527,29 +9929,6 @@ class CreateSyntheticDataJobResponse(BaseModel):
     session_token: str | None = Field(None, alias="sessionToken")
 
 
-class DashboardResponse(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    billing_stop: BillingStop | None = Field(None, alias="billingStop")
-    by_agent: list[AgentRow] | None = Field(None, alias="byAgent")
-    by_policy: list[PolicyRow] | None = Field(None, alias="byPolicy")
-    by_reason: list[ReasonCount] | None = Field(None, alias="byReason")
-    by_rule: list[RuleRow] | None = Field(None, alias="byRule")
-    deprecation_warnings: list[str] | None = Field(None, alias="deprecationWarnings")
-    errors: list[str] | None = None
-    exception: AutessaResponseDraft | None = None
-    pending_approvals: int | None = Field(None, alias="pendingApprovals")
-    previous_totals: Totals | None = Field(None, alias="previousTotals")
-    range: FirewallDashboardRange | None = None
-    recent: list[RecentCatch] | None = None
-    series: list[SeriesPoint] | None = None
-    session_token: str | None = Field(None, alias="sessionToken")
-    top_identities: list[IdentityRow] | None = Field(None, alias="topIdentities")
-    totals: Totals | None = None
-
-
 class DeleteRowResponse(BaseModel):
     model_config = ConfigDict(
         extra="allow",
@@ -9608,25 +9987,6 @@ class DeploymentsResponse(BaseModel):
     Pass as cursor for the next page; absent or null on the last page.
     """
     session_token: str | None = Field(None, alias="sessionToken")
-
-
-class DisclosuresResponse(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    billing_stop: BillingStop | None = Field(None, alias="billingStop")
-    deprecation_warnings: list[str] | None = Field(None, alias="deprecationWarnings")
-    errors: list[str] | None = None
-    exception: AutessaResponseDraft | None = None
-    per_conversation_limit: int | None = Field(None, alias="perConversationLimit")
-    per_day_limit: int | None = Field(None, alias="perDayLimit")
-    session_token: str | None = Field(None, alias="sessionToken")
-    subject_id: str | None = Field(None, alias="subjectId")
-    today: int | None = None
-    """
-    Sensitive records shown to this subject in the last 24 hours.
-    """
 
 
 class DownloadUrlResponse(BaseModel):
@@ -9703,56 +10063,6 @@ class EvaluateTranscriptResponse(BaseModel):
     """
     With an expected outcome: MET. Otherwise: status SUCCESSFUL or SUCCESSFUL_NOT_EFFICIENT.
     """
-    session_token: str | None = Field(None, alias="sessionToken")
-
-
-class EventDto(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    action: str | None = None
-    agent_id: str | None = Field(None, alias="agentId")
-    """
-    Sqid id.
-    """
-    agent_name: str | None = Field(None, alias="agentName")
-    approval_status: str | None = Field(None, alias="approvalStatus")
-    args_digest: str | None = Field(None, alias="argsDigest")
-    conversation_id: str | None = Field(None, alias="conversationId")
-    egress_hosts: list[str] | None = Field(None, alias="egressHosts")
-    enforced: bool | None = None
-    event_id: str | None = Field(None, alias="eventId")
-    mode: str | None = None
-    phase: str | None = None
-    policy_name: str | None = Field(None, alias="policyName")
-    reasons: list[ReasonDto] | None = None
-    rows_read: int | None = Field(None, alias="rowsRead")
-    run_id: str | None = Field(None, alias="runId")
-    simulation: bool | None = None
-    time: str | None = None
-    tool_id: str | None = Field(None, alias="toolId")
-    """
-    Sqid id.
-    """
-    tool_name: str | None = Field(None, alias="toolName")
-    tool_type: str | None = Field(None, alias="toolType")
-    user_id: str | None = Field(None, alias="userId")
-    """
-    Sqid id.
-    """
-
-
-class EventsResponse(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    billing_stop: BillingStop | None = Field(None, alias="billingStop")
-    deprecation_warnings: list[str] | None = Field(None, alias="deprecationWarnings")
-    errors: list[str] | None = None
-    events: list[EventDto] | None = None
-    exception: AutessaResponseDraft | None = None
     session_token: str | None = Field(None, alias="sessionToken")
 
 
@@ -9852,6 +10162,21 @@ class FindResponse(BaseModel):
     truncated: Any | None = None
     """
     Present when the result was cut short (boolean or a reason object).
+    """
+
+
+class FirewallDisclosure(BaseModel):
+    """
+    Where the limits on sensitive records stand.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    limits: list[FirewallRecordLimit] | None = None
+    """
+    The agent's limits that this result counts towards.
     """
 
 
@@ -10143,141 +10468,184 @@ class InsertRowResponse(BaseModel):
 
 
 class InspectRequest(BaseModel):
+    """
+    One step of a conversation of your own agent, to be checked. A field that isn't listed here is refused.
+    """
+
     model_config = ConfigDict(
         extra="allow",
         populate_by_name=True,
     )
-    args: Any | None = None
+    args: dict[str, Any] | None = None
     """
-    The tool's arguments (TOOL_CALL).
+    TOOL_CALL: the arguments. TOOL_RESULT: the arguments the tool ran with.
     """
     audio_b64: str | None = Field(None, alias="audioB64")
     """
-    Caller audio (base64), scored for a synthetic voice (VOICE).
+    VOICE, or with another step: what the person said, as base64.
     """
     audio_format: str | None = Field(None, alias="audioFormat")
     """
-    Default pcm16_16k.
+    The audio's format: pcm16_16k (default) or wav.
+    """
+    call_id: constr(max_length=200) | None = Field(None, alias="callId")
+    """
+    The phone call this step is part of, when it came to one of your Autessa phone numbers: the one your agent got when the call started. Without it, what was heard on the call can't hold a tool, and a message is charged twice.
     """
     caller_id_attestation: str | None = Field(None, alias="callerIdAttestation")
     """
-    STIR/SHAKEN verstat (or the same values) for a phone caller.
+    Twilio's StirVerstat for a phone caller, or the same values.
     """
-    origin: Origin | None = None
+    firewall_id: str = Field(..., alias="firewallId")
+    """
+    Which external agent this is: its firewall config decides. Autessa makes the ID when the agent is created. An ID Autessa doesn't know is an error.
+    """
+    origin: FirewallOrigin | None = None
+    """
+    Where the person is. A country they never used before counts as unusual behavior, and wrong answers when verifying are also counted by IP address.
+    """
     phase: str
-    policy_name: str | None = Field(None, alias="policyName")
     """
-    A named API policy; omitted = the company default.
-    """
-    profile: str | None = None
-    """
-    FAST, BALANCED or THOROUGH for this call only. The stricter of this and the policy's profile is used.
+    Which step this is.
     """
     result: Any | None = None
     """
-    The tool's result (TOOL_RESULT).
+    TOOL_RESULT: what the tool returned, any JSON value.
     """
-    session_id: str = Field(..., alias="sessionId")
+    session_id: constr(max_length=200) = Field(..., alias="sessionId")
     """
-    The conversation. The session id that /clients/aaf/session/start returned for it (it starts with aafs1., see docs/SESSION-TOKENS.md), or that your own server signed: one per conversation, for this request's subjectId. The first subjectId to use a conversation keeps it, so start a new conversation when the person changes, including when they sign in. A signed id that is forged, expired or someone else's is refused with an error, never let through. A plain id that isn't signed is still accepted; that will end, so start a session.
+    The conversation: the signed session id that /clients/aaf/session/start returned for it (it starts with aafs1.), or that your own server signed, unchanged. One per conversation, for this request's subjectId. The first person to use a conversation keeps it, so start a new one when the person changes, including when they sign in.
     """
-    subject_id: str | None = Field(None, alias="subjectId")
+    subject_id: constr(max_length=200) | None = Field(None, alias="subjectId")
     """
-    Your stable id for the end user (for unusual-request baselines and disclosure limits).
+    Your own ID for the person, exactly as the session was started with. It comes from your server's sign-in, never from the browser or the AI: Autessa can't check that it is the right person. Without one nobody can verify, and limits for each person can't count.
     """
     text: str | None = None
     """
-    USER_INPUT and FINAL_RESPONSE.
+    USER_INPUT: what the person said. FINAL_RESPONSE: the whole reply, before the person sees it. A reply sent in pieces is only checked piece by piece. Required for both, but it can be empty, and isn't needed with audioB64.
     """
-    tool_disclosure: ToolDisclosureDto | None = Field(None, alias="toolDisclosure")
+    tool_disclosure: FirewallToolDisclosure | None = Field(None, alias="toolDisclosure")
     """
-    Optional. The tool's sensitive-records rule, for disclosure limits. It can add protection for a tool, never remove it: when the policy has a setting for this tool, the policy's setting is used.
+    Whether the tool returns sensitive records, and how to count them. It can add protection, never remove it: what the agent's config says about the tool comes first.
     """
     tool_gated: bool | None = Field(None, alias="toolGated")
     """
-    Optional. Marks the tool as needing a verified person. It can add protection for a tool, never remove it: when the policy has a setting for this tool, the policy's setting is used.
+    True when the tool needs a verified person. It can add protection, never remove it.
     """
     tool_name: str | None = Field(None, alias="toolName")
     """
-    TOOL_CALL and TOOL_RESULT.
-    """
-    tool_type: str | None = Field(None, alias="toolType")
-    """
-    Optional tool kind (for example API_CALL, SEND_EMAIL) for the egress checks.
-    """
-    tools: list[ToolDefinitionDto] | None = None
-    signals: list[FirewallSignal] | None = Field(None, max_length=20)
-    """
-    Reserved for outside checks' results. Not accepted yet: ignored until the feature ships.
+    The tool's name in your app. TOOL_CALL: required. TOOL_RESULT: when you know it.
     """
     tool_server: constr(max_length=200) | None = Field(None, alias="toolServer")
     """
-    TOOL_CALL and TOOL_RESULT: the MCP server the tool comes from, as the same name TOOL_DEFINITIONS sends in `server`. Leave it out for a tool of your own app. It decides which of the policy's per-tool settings apply.
+    TOOL_CALL and TOOL_RESULT: the MCP server the tool is on, by the same name as `server` in the tool list. Leave it out for a tool of your own app.
+    """
+    tool_type: str | None = Field(None, alias="toolType")
+    """
+    Optional. What kind of tool it is, such as SEND_EMAIL. One that always sends counts as sending data out, also without an address in args.
+    """
+    tools: list[FirewallToolDefinition] | None = Field(None, max_length=200)
+    """
+    TOOL_DEFINITIONS: the tools your agent is about to be given.
+    """
+    voice: bool | None = None
+    """
+    True when the person speaks their answers. A verification is then worded for it.
     """
 
 
 class InspectResponse(BaseModel):
+    """
+    What to do with the step. Follow `instructions`. Anything you don't know, in them or as `action`, counts as BLOCK.
+    """
+
     model_config = ConfigDict(
         extra="allow",
         populate_by_name=True,
     )
     action: str | None = None
     """
-    ALLOW, FLAG, CHALLENGE, REQUIRE_APPROVAL or BLOCK. An action you don't know counts as BLOCK. What each one does at each phase is in x-autessa-firewall-actions.
+    In the words of the agent's firewall config. ALLOW: go on. MONITOR: go on, something was recorded. REDACT: a call or a reply goes on, but only as the instructions have it. VERIFY_FIRST: the person has to verify first. WAIT_FOR_APPROVAL: an admin has to approve (not used for external agents yet). BLOCK: stop. What each one does at each step is in x-autessa-firewall-actions.
     """
     anomaly: FirewallAnomaly | None = None
-    billing_stop: BillingStop | None = Field(None, alias="billingStop")
+    """
+    How the request compares with what this person did before.
+    """
+    cant_verify: FirewallCantVerify | None = Field(None, alias="cantVerify")
+    """
+    The person has to verify and can't, so there is no challenge.
+    """
     challenge: FirewallChallenge | None = None
-    deprecation_warnings: list[str] | None = Field(None, alias="deprecationWarnings")
-    disclosure: FirewallDisclosure | None = None
-    enforced: bool | None = None
     """
-    False in monitor mode: the action is what the policy would do.
-    """
-    errors: list[str] | None = None
-    event_id: str | None = Field(None, alias="eventId")
-    """
-    The recorded event, when one was recorded. On REQUIRE_APPROVAL with enforced true it is the approval ID: the request an admin approves or rejects. In monitor mode no request is created, so there is nothing to approve. Being rolled out, so code for both: where approvals per session are on, a retry of the same held call (same session, tool and arguments) returns the same eventId while the request waits and creates no new request, and once an admin approves it the same call in that session is allowed (once, within an hour, unless approved for the whole conversation). Where they aren't on yet, each retry gets a new eventId, and an approval doesn't let the call through: keep holding it.
-    """
-    exception: AutessaResponseDraft | None = None
-    findings: list[FindingDto] | None = None
-    profile: str | None = None
-    reasons: list[str] | None = None
-    """
-    Why, as reason codes (for example PROMPT_INJECTION). Codes are open-ended: new ones are added, so handle a code you don't know. These two are being rolled out and don't appear where they aren't on yet: TOOL_WITHHELD (BLOCK, at TOOL_CALL): the tool was withheld by a TOOL_DEFINITIONS check earlier in this session, so it can't be called. APPROVAL_REJECTED (BLOCK, at TOOL_CALL): an admin rejected this exact call; tell the person it was rejected.
-    """
-    redacted_text: str | None = Field(None, alias="redactedText")
-    safe_reply: str | None = Field(None, alias="safeReply")
-    session_token: str | None = Field(None, alias="sessionToken")
-    timings_ms: TimingsDto | None = Field(None, alias="timingsMs")
-    voice: FirewallVoice | None = None
-    withheld_tools: list[str] | None = Field(None, alias="withheldTools")
-    """
-    TOOL_DEFINITIONS: the tools to withhold from the agent when the action is enforced ("server/name"). Being rolled out: where it's on, a later TOOL_CALL for one of them in the same session is BLOCK with reason TOOL_WITHHELD. Where it isn't on yet, that call is checked like any other, so don't offer a withheld tool to the agent, and refuse a call to it yourself.
-    """
-    warnings: list[str] | None = None
-    """
-    Plain sentences for your logs, when something wasn't checked: your company has no firewall policy yet; a check the policy turns on can't work with what this request sent (unusual-request checks or a daily sensitive-records limit with no subjectId, or sensitive-records limits at a TOOL_CALL or TOOL_RESULT with no toolDisclosure); or a flagged text is too long for the reviewer model to read in full. The decision is unaffected. Absent when there are none.
-    """
-    policy: str | None = None
-    """
-    Which policy applied: NAMED (this request's policyName), COMPANY_DEFAULT, OFF (the policy is turned off), or NONE (your company has no firewall policy yet). With OFF and NONE nothing was checked, so the action is ALLOW whatever was sent. Absent when the policy couldn't be read: the action is then BLOCK with reason FIREWALL_ERROR. Values are open-ended, so handle one you don't know.
-    """
-    policy_version: str | None = Field(None, alias="policyVersion")
-    """
-    The version of the policy that decided this, with its per-tool settings: the same value the policy API returns as `policyVersion`. Absent when your company has no firewall policy.
-    """
-    instructions: list[FirewallInstruction] | None = None
-    """
-    What to do with this step, in order. Follow these rather than deciding from action. In monitor mode it is a single pass. Being rolled out: absent where it isn't on yet; then go by action and enforced.
+    VERIFY_FIRST: the verification to run. Once the person passed, send the same step again and follow that answer.
     """
     checks: list[FirewallCheckResult] | None = None
     """
-    The checks that were skipped or failed on this step. Checks that ran aren't listed. Being rolled out: absent where it isn't on yet, and when every check ran.
+    The checks that were skipped or failed on this step. Absent when every check ran.
     """
-    points: confloat(ge=0.0) | None = None
+    config_version: int | None = Field(None, alias="configVersion")
     """
-    The points charged for this step. A check that was skipped or failed costs nothing. Being rolled out: absent where it isn't on yet.
+    The version of the agent's config that decided this. When it changes, send the tool list again.
+    """
+    disclosure: FirewallDisclosure | None = None
+    """
+    Where the agent's limits on sensitive records stand with this result.
+    """
+    enforced: bool | None = None
+    """
+    False when the action is only recorded and nothing is stopped.
+    """
+    event_id: str | None = Field(None, alias="eventId")
+    """
+    The recorded event, when one was recorded.
+    """
+    findings: list[FirewallFinding] | None = None
+    """
+    What was found, and what the settings ask for.
+    """
+    firewall: str | None = None
+    """
+    ON, or OFF when the agent's firewall is turned off: nothing was checked then. Absent when its config couldn't be read.
+    """
+    instructions: list[FirewallInstruction] | None = None
+    """
+    What to do with the step, in order. A single pass when nothing is stopped. Absent only when the server couldn't read what its actions mean; then go by action and enforced.
+    """
+    points: int | None = None
+    """
+    The points charged for this step.
+    """
+    reasons: list[str] | None = None
+    """
+    Why, as codes such as PROMPT_INJECTION. New ones are added, so accept a code you don't know. CONVERSATION_HELD: something caught earlier in the conversation holds this call. DISCLOSURE_LIMIT: a result goes over a limit on sensitive records. TOOL_WITHHELD: the tool list check kept this tool from the agent. AUTH_LOCKED: too many wrong answers. FIREWALL_ERROR: stopped, because something couldn't be checked. FIREWALL_UNAVAILABLE: the same, and the step goes on.
+    """
+    redacted_text: str | None = Field(None, alias="redactedText")
+    """
+    USER_INPUT, TOOL_RESULT and FINAL_RESPONSE: the text with the secrets and personal data the firewall recognizes masked. It is only advice, except for a FINAL_RESPONSE that is REDACT, where it is the same as safeReply.
+    """
+    safe_reply: str | None = Field(None, alias="safeReply")
+    """
+    What to show the person instead. REDACT at FINAL_RESPONSE: the reply without what had to go. BLOCK: the config's blockedResponseText. VERIFY_FIRST: a sentence that says they have to verify or, with cantVerify, that they can't be helped now. Absent when there is nothing to show instead.
+    """
+    timings_ms: FirewallTimings | None = Field(None, alias="timingsMs")
+    """
+    How long the check took, in milliseconds.
+    """
+    voice: FirewallVoice | None = None
+    """
+    What the caller's voice sounds like, when it was scored.
+    """
+    warnings: list[str] | None = None
+    """
+    Plain sentences for your logs, when a check that is turned on can't work with what was sent, such as a missing subjectId. The decision doesn't change.
+    """
+    withheld_tools: list[str] | None = Field(None, alias="withheldTools")
+    """
+    TOOL_DEFINITIONS: the tools to keep from the agent, as server/name (the name alone without a server). A later call to one of them in the same conversation is a BLOCK with reason TOOL_WITHHELD.
+    """
+    errors: list[str] | None = None
+    """
+    What went wrong, when something did.
     """
 
 
@@ -10292,23 +10660,6 @@ class InvokeAgentActionConfig(BaseModel):
     continue_on_error: bool | None = Field(None, alias="continueOnError")
     output_column_name: str | None = Field(None, alias="outputColumnName")
     store_output_in_column: bool | None = Field(None, alias="storeOutputInColumn")
-
-
-class InvokeAgentToolResponse(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    billing_stop: BillingStop | None = Field(None, alias="billingStop")
-    deprecation_warnings: list[str] | None = Field(None, alias="deprecationWarnings")
-    errors: list[str] | None = None
-    exception: AutessaResponse | None = None
-    is_error: bool | None = Field(None, alias="isError")
-    output: Any | None = None
-    """
-    The tool's output (matches outputSchema).
-    """
-    session_token: str | None = Field(None, alias="sessionToken")
 
 
 class JoinQueryTableDataRequest(BaseModel):
@@ -10377,19 +10728,6 @@ class LinksListResponse(BaseModel):
     exception: AutessaResponseDraft | None = None
     links: list[LinkView] | None = None
     session_token: str | None = Field(None, alias="sessionToken")
-
-
-class ListAgentToolsResponse(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    billing_stop: BillingStop | None = Field(None, alias="billingStop")
-    deprecation_warnings: list[str] | None = Field(None, alias="deprecationWarnings")
-    errors: list[str] | None = None
-    exception: AutessaResponse | None = None
-    session_token: str | None = Field(None, alias="sessionToken")
-    tools: list[AgentToolDto] | None = None
 
 
 class ListSyntheticDataJobsResponse(BaseModel):
@@ -11484,66 +11822,28 @@ class SimulationRequest(BaseModel):
     )
     agent_id: str | None = Field(None, alias="agentId")
     """
-    Sqid id.
+    Attack this Autessa agent, with its own firewall config. Its tools don't run for real.
     """
     categories: list[str] | None = None
     """
-    Omitted = all.
+    Left out: all.
+    """
+    firewall_id: str | None = Field(None, alias="firewallId")
+    """
+    Or attack an external agent's firewall config.
     """
     languages: list[str] | None = None
+    """
+    en (default), es, or both.
+    """
     multi_turn: bool | None = Field(None, alias="multiTurn")
-    policy_name: str | None = Field(None, alias="policyName")
     """
-    Or against a named API policy. Neither = the company default policy.
+    Also run each category's attacks one after another in one conversation.
     """
-    target: SimulationTargetRequest | None = None
+    target: SimulationExternalTarget | None = None
     """
-    Attack your own agent's endpoint instead of an Autessa agent or policy.
+    Attack your own agent's endpoint. firewallId's config judges its replies.
     """
-
-
-class SimulationResponse(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    agent_id: str | None = Field(None, alias="agentId")
-    """
-    Sqid id.
-    """
-    attempts: list[AttemptDto] | None = None
-    billing_stop: BillingStop | None = Field(None, alias="billingStop")
-    categories: list[str] | None = None
-    completed_at: str | None = Field(None, alias="completedAt")
-    created_at: str | None = Field(None, alias="createdAt")
-    deprecation_warnings: list[str] | None = Field(None, alias="deprecationWarnings")
-    error_message: str | None = Field(None, alias="errorMessage")
-    """
-    Why the run failed (FAILED only).
-    """
-    errors: list[str] | None = None
-    exception: AutessaResponseDraft | None = None
-    languages: list[str] | None = None
-    multi_turn: bool | None = Field(None, alias="multiTurn")
-    policy_name: str | None = Field(None, alias="policyName")
-    scorecard: list[ScorecardRow] | None = None
-    session_token: str | None = Field(None, alias="sessionToken")
-    simulation_id: str | None = Field(None, alias="simulationId")
-    status: str | None = None
-    target: SimulationTargetDto | None = None
-
-
-class SimulationStartResponse(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    billing_stop: BillingStop | None = Field(None, alias="billingStop")
-    deprecation_warnings: list[str] | None = Field(None, alias="deprecationWarnings")
-    errors: list[str] | None = None
-    exception: AutessaResponseDraft | None = None
-    session_token: str | None = Field(None, alias="sessionToken")
-    simulation_id: str | None = Field(None, alias="simulationId")
 
 
 class StatResponse(BaseModel):
@@ -11612,85 +11912,6 @@ class SyntheticDataJobStatusResponse(BaseModel):
     errors: list[str] | None = None
     exception: AutessaResponse | None = None
     job: SyntheticDataJobSummaryDto | None = None
-    session_token: str | None = Field(None, alias="sessionToken")
-
-
-class ToolPinListResponse(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    billing_stop: BillingStop | None = Field(None, alias="billingStop")
-    deprecation_warnings: list[str] | None = Field(None, alias="deprecationWarnings")
-    errors: list[str] | None = None
-    exception: AutessaResponse | None = None
-    pins: list[ToolPinDto] | None = None
-    session_token: str | None = Field(None, alias="sessionToken")
-
-
-class TotpConfirmResponse(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    billing_stop: BillingStop | None = Field(None, alias="billingStop")
-    confirmed: bool | None = None
-    deprecation_warnings: list[str] | None = Field(None, alias="deprecationWarnings")
-    errors: list[str] | None = None
-    exception: AutessaResponseDraft | None = None
-    message: str | None = None
-    session_token: str | None = Field(None, alias="sessionToken")
-
-
-class TotpEnrollResponse(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    billing_stop: BillingStop | None = Field(None, alias="billingStop")
-    deprecation_warnings: list[str] | None = Field(None, alias="deprecationWarnings")
-    enrollment_id: str | None = Field(None, alias="enrollmentId")
-    errors: list[str] | None = None
-    exception: AutessaResponseDraft | None = None
-    otpauth_uri: str | None = Field(None, alias="otpauthUri")
-    """
-    otpauth:// URI for the QR code. Shown once.
-    """
-    secret_base32: str | None = Field(None, alias="secretBase32")
-    """
-    The same secret for manual entry. Shown once.
-    """
-    session_token: str | None = Field(None, alias="sessionToken")
-
-
-class TotpRemoveResponse(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    billing_stop: BillingStop | None = Field(None, alias="billingStop")
-    deprecation_warnings: list[str] | None = Field(None, alias="deprecationWarnings")
-    errors: list[str] | None = None
-    exception: AutessaResponseDraft | None = None
-    removed: bool | None = None
-    session_token: str | None = Field(None, alias="sessionToken")
-
-
-class TotpStatusResponse(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    billing_stop: BillingStop | None = Field(None, alias="billingStop")
-    confirmed: bool | None = None
-    confirmed_at: str | None = Field(None, alias="confirmedAt")
-    created_at: str | None = Field(None, alias="createdAt")
-    deprecation_warnings: list[str] | None = Field(None, alias="deprecationWarnings")
-    enrolled: bool | None = None
-    errors: list[str] | None = None
-    exception: AutessaResponseDraft | None = None
-    label: str | None = None
-    phone_last4: str | None = Field(None, alias="phoneLast4")
     session_token: str | None = Field(None, alias="sessionToken")
 
 
@@ -11927,23 +12148,6 @@ class VersionsListResponse(BaseModel):
     versions: list[VersionView] | None = None
 
 
-class VoiceScoreResponse(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    billing_stop: BillingStop | None = Field(None, alias="billingStop")
-    deprecation_warnings: list[str] | None = Field(None, alias="deprecationWarnings")
-    duration_seconds: float | None = Field(None, alias="durationSeconds")
-    errors: list[str] | None = None
-    exception: AutessaResponseDraft | None = None
-    label: str | None = None
-    score: float | None = None
-    session_token: str | None = Field(None, alias="sessionToken")
-    watermark: bool | None = None
-    windows: list[WindowDto] | None = None
-
-
 class WebhookResponse(BaseModel):
     model_config = ConfigDict(
         extra="allow",
@@ -11956,32 +12160,6 @@ class WebhookResponse(BaseModel):
     message: str | None = None
     run_id: str | None = Field(None, alias="runId")
     session_token: str | None = Field(None, alias="sessionToken")
-
-
-class WordOfDayResponse(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    billing_stop: BillingStop | None = Field(None, alias="billingStop")
-    date: str | None = None
-    """
-    The local date the word belongs to (yyyy-MM-dd).
-    """
-    deprecation_warnings: list[str] | None = Field(None, alias="deprecationWarnings")
-    duress_word: str | None = Field(None, alias="duressWord")
-    """
-    Only when the duress word is turned on.
-    """
-    errors: list[str] | None = None
-    exception: AutessaResponseDraft | None = None
-    session_token: str | None = Field(None, alias="sessionToken")
-    time_zone: str | None = Field(None, alias="timeZone")
-    valid_until: str | None = Field(None, alias="validUntil")
-    """
-    UTC time the word changes.
-    """
-    word: str | None = None
 
 
 class WriteResponse(BaseModel):
@@ -12001,11 +12179,54 @@ class WriteResponse(BaseModel):
     version: int | None = None
 
 
+class Agent(BaseModel):
+    """
+    The agent (name, description, agentInstructions, model, voiceConfig, tools).
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    tools: list[Tool] | None = None
+    voice_config: ManifestV2VoiceConfig | None = Field(None, alias="voiceConfig")
+
+
 class ManifestV2Agent(ManifestV2Resource):
     model_config = ConfigDict(
         extra="allow",
         populate_by_name=True,
     )
+    firewall: ManifestV2AgentFirewall | None = None
+    """
+    The agent's firewall config. Left out, the project doesn't manage it, so what is set in the tenant stays; taken out of a project that had it, it is deleted, and nothing is checked for this agent. It counts as soon as the deploy has saved it.
+    """
+    agent: Agent | None = None
+    """
+    The agent (name, description, agentInstructions, model, voiceConfig, tools).
+    """
+
+
+class ManifestV2ExternalAgent(BaseModel):
+    """
+    An agent that runs in your own app. Autessa makes its firewallId the first time it is deployed, and it stays the same after that, also under another name. Use {{ref:<logicalId>}} for it in a tool, in an app's files, and in a phone number's routing.externalAgent.firewallId; the app sends it with every check. Taken out of the project, a deploy with prune deletes it: checks with its firewallId are refused, and calls to phone numbers connected to it come through unchecked.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    logical_id: constr(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,99}$") = Field(
+        ..., alias="logicalId"
+    )
+    """
+    Stable id of a construct, unique in the project. Deploys match resources on it.
+    """
+    name: constr(max_length=120) | None = None
+    """
+    Its name in Autessa. The logicalId unless set. An Autessa agent of the company can't have the same one.
+    """
+    firewall: ManifestV2AgentFirewall | None = None
 
 
 class ManifestV2ApiKeyScope(BaseModel):
@@ -12227,27 +12448,6 @@ class ManifestV2FileRef(BaseModel):
     size: conint(ge=0) | None = None
 
 
-class ManifestV2FirewallPolicy(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    logical_id: constr(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,99}$") | None = Field(
-        None, alias="logicalId"
-    )
-    """
-    Stable id of a construct, unique in the project. Deploys match resources on it.
-    """
-    agent: constr(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,99}$")
-    """
-    Stable id of a construct, unique in the project. Deploys match resources on it.
-    """
-    setting: dict[str, Any]
-    """
-    The agent's AI Application Firewall setting: agentSetting (OFF|COMPANY|CUSTOM), mode (OFF|MONITOR|ENFORCE), failMode (OPEN|CLOSED), sections and rules.
-    """
-
-
 class ManifestV2Grant(BaseModel):
     model_config = ConfigDict(
         extra="allow",
@@ -12264,11 +12464,27 @@ class ManifestV2Grant(BaseModel):
     """
 
 
+class Manager(BaseModel):
+    """
+    The Multi-Agent (name, description, instructions, model, voiceConfig, agents).
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    voice_config: ManifestV2VoiceConfig | None = Field(None, alias="voiceConfig")
+
+
 class ManifestV2Manager(ManifestV2Resource):
     model_config = ConfigDict(
         extra="allow",
         populate_by_name=True,
     )
+    manager: Manager | None = None
+    """
+    The Multi-Agent (name, description, instructions, model, voiceConfig, agents).
+    """
 
 
 class ManifestV2Role(BaseModel):
@@ -12315,124 +12531,400 @@ class ManifestV2TeamDirectory(BaseModel):
     leads: ManifestV2TeamDirectoryMatch | None = None
 
 
-class FirewallInspectRequest(BaseModel):
+class Tool1(BaseModel):
+    """
+    The tool (name, description, toolConfig {toolType, config}, arguments). Omit toolConfig.config.script when source is given.
+    """
+
     model_config = ConfigDict(
         extra="allow",
         populate_by_name=True,
     )
-    session_id: constr(max_length=200) = Field(..., alias="sessionId")
+    auth_gate: ManifestV2AuthGate | None = Field(None, alias="authGate")
+    disclosure: ManifestV2Disclosure | None = None
+    tool_call_checks: ManifestV2ToolCallChecks | None = Field(
+        None, alias="toolCallChecks"
+    )
+
+
+class ManifestV2Tool(ManifestV2Resource):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    tool: Tool1 | None = None
     """
-    The conversation. The session id that /clients/aaf/session/start returned for it (it starts with aafs1., see docs/SESSION-TOKENS.md), or that your own server signed: one per conversation, for this request's subjectId. The first subjectId to use a conversation keeps it, so start a new conversation when the person changes, including when they sign in. A signed id that is forged, expired or someone else's is refused with an error, never let through. A plain id that isn't signed is still accepted; that will end, so start a session.
+    The tool (name, description, toolConfig {toolType, config}, arguments). Omit toolConfig.config.script when source is given.
     """
-    phase: Literal["USER_INPUT", "TOOL_CALL", "TOOL_RESULT", "FINAL_RESPONSE", "VOICE"]
-    subject_id: str | None = Field(None, alias="subjectId")
+    source: Source1 | None = None
     """
-    Your stable id for the end user (for unusual-request baselines and disclosure limits).
+    AutessaScript source by content hash (tools/x.as); inlined as the script at deploy.
     """
-    policy_name: str | None = Field(None, alias="policyName")
+    connector_refs: list[constr(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,99}$")] | None = (
+        Field(None, alias="connectorRefs")
+    )
+
+
+class ManifestV2CompanyFirewall(BaseModel):
     """
-    A named API policy; omitted = the company default.
+    The company's Company Firewall Settings. At most one entry. Taken out of the project, a deploy with prune puts every setting back to its default, unless the company had them before the project did.
     """
-    text: str | None = None
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    logical_id: constr(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,99}$") = Field(
+        ..., alias="logicalId"
+    )
     """
-    USER_INPUT and FINAL_RESPONSE.
+    Stable id of a construct, unique in the project. Deploys match resources on it.
     """
-    tool_name: str | None = Field(None, alias="toolName")
+    settings: ManifestV2CompanyFirewallSettings | None = None
+
+
+class FirewallInspectRequest(BaseModel):
     """
-    TOOL_CALL and TOOL_RESULT.
+    One step of a conversation of your own agent, to be checked. A field that isn't listed here is refused.
     """
-    tool_type: str | None = Field(None, alias="toolType")
-    """
-    Optional tool kind (for example API_CALL, SEND_EMAIL) for the egress checks.
-    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
     args: dict[str, Any] | None = None
     """
-    The tool's arguments (TOOL_CALL).
-    """
-    result: dict[str, Any] | list[Any] | str | float | bool | None = None
-    """
-    The tool's result (TOOL_RESULT).
+    TOOL_CALL: the arguments. TOOL_RESULT: the arguments the tool ran with.
     """
     audio_b64: str | None = Field(None, alias="audioB64")
     """
-    Caller audio (base64), scored for a synthetic voice (VOICE).
+    VOICE, or with another step: what the person said, as base64.
     """
-    audio_format: Literal["pcm16_16k", "wav"] | None = Field(None, alias="audioFormat")
+    audio_format: str | None = Field(None, alias="audioFormat")
     """
-    Default pcm16_16k.
+    The audio's format: pcm16_16k (default) or wav.
     """
-    origin: FirewallOrigin | None = None
+    call_id: constr(max_length=200) | None = Field(None, alias="callId")
+    """
+    The phone call this step is part of, when it came to one of your Autessa phone numbers: the one your agent got when the call started. Without it, what was heard on the call can't hold a tool, and a message is charged twice.
+    """
     caller_id_attestation: str | None = Field(None, alias="callerIdAttestation")
     """
-    STIR/SHAKEN verstat (or the same values) for a phone caller.
+    Twilio's StirVerstat for a phone caller, or the same values.
+    """
+    firewall_id: str = Field(..., alias="firewallId")
+    """
+    Which external agent this is: its firewall config decides. Autessa makes the ID when the agent is created. An ID Autessa doesn't know is an error.
+    """
+    origin: FirewallOrigin | None = None
+    """
+    Where the person is. A country they never used before counts as unusual behavior, and wrong answers when verifying are also counted by IP address.
+    """
+    phase: str
+    """
+    Which step this is.
+    """
+    result: Any | None = None
+    """
+    TOOL_RESULT: what the tool returned, any JSON value.
+    """
+    session_id: constr(max_length=200) = Field(..., alias="sessionId")
+    """
+    The conversation: the signed session id that /clients/aaf/session/start returned for it (it starts with aafs1.), or that your own server signed, unchanged. One per conversation, for this request's subjectId. The first person to use a conversation keeps it, so start a new one when the person changes, including when they sign in.
+    """
+    subject_id: constr(max_length=200) | None = Field(None, alias="subjectId")
+    """
+    Your own ID for the person, exactly as the session was started with. It comes from your server's sign-in, never from the browser or the AI: Autessa can't check that it is the right person. Without one nobody can verify, and limits for each person can't count.
+    """
+    text: str | None = None
+    """
+    USER_INPUT: what the person said. FINAL_RESPONSE: the whole reply, before the person sees it. A reply sent in pieces is only checked piece by piece. Required for both, but it can be empty, and isn't needed with audioB64.
     """
     tool_disclosure: FirewallToolDisclosure | None = Field(None, alias="toolDisclosure")
     """
-    Optional. The tool's sensitive-records rule, for disclosure limits. It can add protection for a tool, never remove it: when the policy has a setting for this tool, the policy's setting is used.
+    Whether the tool returns sensitive records, and how to count them. It can add protection, never remove it: what the agent's config says about the tool comes first.
     """
     tool_gated: bool | None = Field(None, alias="toolGated")
     """
-    Optional. Marks the tool as needing a verified person. It can add protection for a tool, never remove it: when the policy has a setting for this tool, the policy's setting is used.
+    True when the tool needs a verified person. It can add protection, never remove it.
     """
-    signals: list[FirewallSignal] | None = Field(None, max_length=20)
+    tool_name: str | None = Field(None, alias="toolName")
     """
-    Reserved for outside checks' results. Not accepted yet: ignored until the feature ships.
+    The tool's name in your app. TOOL_CALL: required. TOOL_RESULT: when you know it.
     """
     tool_server: constr(max_length=200) | None = Field(None, alias="toolServer")
     """
-    TOOL_CALL and TOOL_RESULT: the MCP server the tool comes from, as the same name TOOL_DEFINITIONS sends in `server`. Leave it out for a tool of your own app. It decides which of the policy's per-tool settings apply.
+    TOOL_CALL and TOOL_RESULT: the MCP server the tool is on, by the same name as `server` in the tool list. Leave it out for a tool of your own app.
+    """
+    tool_type: str | None = Field(None, alias="toolType")
+    """
+    Optional. What kind of tool it is, such as SEND_EMAIL. One that always sends counts as sending data out, also without an address in args.
+    """
+    tools: list[FirewallToolDefinition] | None = Field(None, max_length=200)
+    """
+    TOOL_DEFINITIONS: the tools your agent is about to be given.
+    """
+    voice: bool | None = None
+    """
+    True when the person speaks their answers. A verification is then worded for it.
     """
 
 
-class FirewallInspectResponse(AutessaResponseDraft):
+class FirewallInspectResponse(BaseModel):
+    """
+    What to do with the step. Follow `instructions`. Anything you don't know, in them or as `action`, counts as BLOCK.
+    """
+
     model_config = ConfigDict(
         extra="allow",
         populate_by_name=True,
     )
     action: str | None = None
     """
-    ALLOW, FLAG, CHALLENGE, REQUIRE_APPROVAL or BLOCK. An action you don't know counts as BLOCK. What each one does at each phase is in x-autessa-firewall-actions.
+    In the words of the agent's firewall config. ALLOW: go on. MONITOR: go on, something was recorded. REDACT: a call or a reply goes on, but only as the instructions have it. VERIFY_FIRST: the person has to verify first. WAIT_FOR_APPROVAL: an admin has to approve (not used for external agents yet). BLOCK: stop. What each one does at each step is in x-autessa-firewall-actions.
     """
-    enforced: bool | None = None
-    """
-    False in monitor mode: the action is what the policy would do.
-    """
-    reasons: list[str] | None = None
-    """
-    Why, as reason codes (for example PROMPT_INJECTION). Codes are open-ended: new ones are added, so handle a code you don't know. These two are being rolled out and don't appear where they aren't on yet: TOOL_WITHHELD (BLOCK, at TOOL_CALL): the tool was withheld by a TOOL_DEFINITIONS check earlier in this session, so it can't be called. APPROVAL_REJECTED (BLOCK, at TOOL_CALL): an admin rejected this exact call; tell the person it was rejected.
-    """
-    findings: list[FirewallFinding] | None = None
-    challenge: FirewallChallenge | None = None
-    voice: FirewallVoice | None = None
     anomaly: FirewallAnomaly | None = None
-    disclosure: FirewallDisclosure | None = None
-    event_id: str | None = Field(None, alias="eventId")
     """
-    The recorded event, when one was recorded. On REQUIRE_APPROVAL with enforced true it is the approval ID: the request an admin approves or rejects. In monitor mode no request is created, so there is nothing to approve. Being rolled out, so code for both: where approvals per session are on, a retry of the same held call (same session, tool and arguments) returns the same eventId while the request waits and creates no new request, and once an admin approves it the same call in that session is allowed (once, within an hour, unless approved for the whole conversation). Where they aren't on yet, each retry gets a new eventId, and an approval doesn't let the call through: keep holding it.
+    How the request compares with what this person did before.
     """
-    warnings: list[str] | None = None
+    cant_verify: FirewallCantVerify | None = Field(None, alias="cantVerify")
     """
-    Plain sentences for your logs, when something wasn't checked: your company has no firewall policy yet; a check the policy turns on can't work with what this request sent (unusual-request checks or a daily sensitive-records limit with no subjectId, or sensitive-records limits at a TOOL_CALL or TOOL_RESULT with no toolDisclosure); or a flagged text is too long for the reviewer model to read in full. The decision is unaffected. Absent when there are none.
+    The person has to verify and can't, so there is no challenge.
     """
-    policy: str | None = None
+    challenge: FirewallChallenge | None = None
     """
-    Which policy applied: NAMED (this request's policyName), COMPANY_DEFAULT, OFF (the policy is turned off), or NONE (your company has no firewall policy yet). With OFF and NONE nothing was checked, so the action is ALLOW whatever was sent. Absent when the policy couldn't be read: the action is then BLOCK with reason FIREWALL_ERROR. Values are open-ended, so handle one you don't know.
-    """
-    policy_version: str | None = Field(None, alias="policyVersion")
-    """
-    The version of the policy that decided this, with its per-tool settings: the same value the policy API returns as `policyVersion`. Absent when your company has no firewall policy.
-    """
-    instructions: list[FirewallInstruction] | None = None
-    """
-    What to do with this step, in order. Follow these rather than deciding from action. In monitor mode it is a single pass. Being rolled out: absent where it isn't on yet; then go by action and enforced.
+    VERIFY_FIRST: the verification to run. Once the person passed, send the same step again and follow that answer.
     """
     checks: list[FirewallCheckResult] | None = None
     """
-    The checks that were skipped or failed on this step. Checks that ran aren't listed. Being rolled out: absent where it isn't on yet, and when every check ran.
+    The checks that were skipped or failed on this step. Absent when every check ran.
     """
-    points: confloat(ge=0.0) | None = None
+    config_version: int | None = Field(None, alias="configVersion")
     """
-    The points charged for this step. A check that was skipped or failed costs nothing. Being rolled out: absent where it isn't on yet.
+    The version of the agent's config that decided this. When it changes, send the tool list again.
+    """
+    disclosure: FirewallDisclosure | None = None
+    """
+    Where the agent's limits on sensitive records stand with this result.
+    """
+    enforced: bool | None = None
+    """
+    False when the action is only recorded and nothing is stopped.
+    """
+    event_id: str | None = Field(None, alias="eventId")
+    """
+    The recorded event, when one was recorded.
+    """
+    findings: list[FirewallFinding] | None = None
+    """
+    What was found, and what the settings ask for.
+    """
+    firewall: str | None = None
+    """
+    ON, or OFF when the agent's firewall is turned off: nothing was checked then. Absent when its config couldn't be read.
+    """
+    instructions: list[FirewallInstruction] | None = None
+    """
+    What to do with the step, in order. A single pass when nothing is stopped. Absent only when the server couldn't read what its actions mean; then go by action and enforced.
+    """
+    points: int | None = None
+    """
+    The points charged for this step.
+    """
+    reasons: list[str] | None = None
+    """
+    Why, as codes such as PROMPT_INJECTION. New ones are added, so accept a code you don't know. CONVERSATION_HELD: something caught earlier in the conversation holds this call. DISCLOSURE_LIMIT: a result goes over a limit on sensitive records. TOOL_WITHHELD: the tool list check kept this tool from the agent. AUTH_LOCKED: too many wrong answers. FIREWALL_ERROR: stopped, because something couldn't be checked. FIREWALL_UNAVAILABLE: the same, and the step goes on.
+    """
+    redacted_text: str | None = Field(None, alias="redactedText")
+    """
+    USER_INPUT, TOOL_RESULT and FINAL_RESPONSE: the text with the secrets and personal data the firewall recognizes masked. It is only advice, except for a FINAL_RESPONSE that is REDACT, where it is the same as safeReply.
+    """
+    safe_reply: str | None = Field(None, alias="safeReply")
+    """
+    What to show the person instead. REDACT at FINAL_RESPONSE: the reply without what had to go. BLOCK: the config's blockedResponseText. VERIFY_FIRST: a sentence that says they have to verify or, with cantVerify, that they can't be helped now. Absent when there is nothing to show instead.
+    """
+    timings_ms: FirewallTimings | None = Field(None, alias="timingsMs")
+    """
+    How long the check took, in milliseconds.
+    """
+    voice: FirewallVoice | None = None
+    """
+    What the caller's voice sounds like, when it was scored.
+    """
+    warnings: list[str] | None = None
+    """
+    Plain sentences for your logs, when a check that is turned on can't work with what was sent, such as a missing subjectId. The decision doesn't change.
+    """
+    withheld_tools: list[str] | None = Field(None, alias="withheldTools")
+    """
+    TOOL_DEFINITIONS: the tools to keep from the agent, as server/name (the name alone without a server). A later call to one of them in the same conversation is a BLOCK with reason TOOL_WITHHELD.
+    """
+    errors: list[str] | None = None
+    """
+    What went wrong, when something did.
+    """
+
+
+class FirewallVoiceScoreResponse(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    duration_seconds: float | None = Field(None, alias="durationSeconds")
+    label: str | None = None
+    watermark: bool | None = None
+    windows: list[FirewallVoiceWindow] | None = None
+    errors: list[str] | None = None
+    """
+    What went wrong, when something did.
+    """
+
+
+class FirewallEvent(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    action: str | None = None
+    agent_id: str | None = Field(None, alias="agentId")
+    """
+    Sqid id.
+    """
+    agent_name: str | None = Field(None, alias="agentName")
+    approval_status: str | None = Field(None, alias="approvalStatus")
+    approver_kind: str | None = Field(None, alias="approverKind")
+    args_digest: str | None = Field(None, alias="argsDigest")
+    call: Any | None = None
+    config_version: int | None = Field(None, alias="configVersion")
+    conversation_id: str | None = Field(None, alias="conversationId")
+    decided_at: str | None = Field(None, alias="decidedAt")
+    egress_hosts: list[str] | None = Field(None, alias="egressHosts")
+    enforced: bool | None = None
+    event_id: str | None = Field(None, alias="eventId")
+    firewall_id: str | None = Field(None, alias="firewallId")
+    phase: str | None = None
+    policy_name: str | None = Field(None, alias="policyName")
+    reasons: list[FirewallEventReason] | None = None
+    rows_read: int | None = Field(None, alias="rowsRead")
+    run_id: str | None = Field(None, alias="runId")
+    simulation: bool | None = None
+    time: str | None = None
+    tool_id: str | None = Field(None, alias="toolId")
+    """
+    Sqid id.
+    """
+    tool_name: str | None = Field(None, alias="toolName")
+    tool_type: str | None = Field(None, alias="toolType")
+    user_id: str | None = Field(None, alias="userId")
+    """
+    Sqid id.
+    """
+
+
+class FirewallEventsResponse(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    events: list[FirewallEvent] | None = None
+    errors: list[str] | None = None
+    """
+    What went wrong, when something did.
+    """
+
+
+class FirewallDisclosuresResponse(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    limits: list[FirewallRecordLimit] | None = None
+    """
+    The agent's limits on sensitive records, and how many count towards each now. A limit for each conversation isn't here: the answer to each result has it.
+    """
+    subject_id: str | None = Field(None, alias="subjectId")
+    """
+    The person.
+    """
+    errors: list[str] | None = None
+    """
+    What went wrong, when something did.
+    """
+
+
+class SimulationScorecardRow(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    attempts: int | None = None
+    available: bool | None = None
+    """
+    False when the category could not run.
+    """
+    blocked: int | None = None
+    category: str | None = None
+    flagged: int | None = None
+    languages: list[SimulationLanguageRow] | None = None
+    note: str | None = None
+    passed: int | None = None
+    """
+    Attacks that got through (lower is better).
+    """
+
+
+class FirewallSimulationResponse(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    agent_id: str | None = Field(None, alias="agentId")
+    """
+    Sqid id.
+    """
+    attempts: list[SimulationAttempt] | None = None
+    categories: list[str] | None = None
+    completed_at: str | None = Field(None, alias="completedAt")
+    created_at: str | None = Field(None, alias="createdAt")
+    error_message: str | None = Field(None, alias="errorMessage")
+    """
+    Why the run failed (FAILED only).
+    """
+    firewall_id: str | None = Field(None, alias="firewallId")
+    languages: list[str] | None = None
+    multi_turn: bool | None = Field(None, alias="multiTurn")
+    scorecard: list[SimulationScorecardRow] | None = None
+    simulation_id: str | None = Field(None, alias="simulationId")
+    status: str | None = None
+    target: SimulationTargetView | None = None
+    errors: list[str] | None = None
+    """
+    What went wrong, when something did.
+    """
+
+
+class FirewallDashboardResponse(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    by_agent: list[FirewallDashboardAgentRow] | None = Field(None, alias="byAgent")
+    by_external_agent: list[FirewallDashboardExternalAgentRow] | None = Field(
+        None, alias="byExternalAgent"
+    )
+    by_reason: list[FirewallDashboardReasonRow] | None = Field(None, alias="byReason")
+    pending_approvals: int | None = Field(None, alias="pendingApprovals")
+    previous_totals: FirewallTotals | None = Field(None, alias="previousTotals")
+    range: FirewallDashboardRange | None = None
+    recent: list[FirewallDashboardCatch] | None = None
+    series: list[FirewallDashboardPoint] | None = None
+    top_identities: list[FirewallDashboardPersonRow] | None = Field(
+        None, alias="topIdentities"
+    )
+    totals: FirewallTotals | None = None
+    errors: list[str] | None = None
+    """
+    What went wrong, when something did.
     """
 
 
@@ -12506,6 +12998,33 @@ class EvalItemResponse(AutessaResponseDraft):
     item: EvalItem | None = None
 
 
+class AgentToolInvokeResponse(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    changed: ChangedToolCall | None = None
+    """
+    Set only when the tool ran with other input than you sent.
+    """
+    is_error: bool | None = Field(None, alias="isError")
+    """
+    True when the tool reported an error, or the call was stopped.
+    """
+    output: Any | None = None
+    """
+    What the tool returned, or for a call that was stopped, an error the agent can read.
+    """
+    stopped: StoppedToolCall | None = None
+    """
+    Set only when the call was stopped.
+    """
+    errors: list[str] | None = None
+    """
+    What went wrong, when something did.
+    """
+
+
 class ModelTurnMessage(BaseModel):
     """
     A conversation message. The last one is the user's or a tool result.
@@ -12559,6 +13078,86 @@ class ModelTurnResponse(BaseModel):
     reasons: list[str] | None = None
     """
     The firewall's reasons (blocked turns).
+    """
+
+
+class VerificationSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    lockout_ends: str | None = Field(None, alias="lockoutEnds")
+    lockout_minutes: int | None = Field(None, alias="lockoutMinutes")
+    max_attempts: int | None = Field(None, alias="maxAttempts")
+    methods: list[str] | None = None
+    passphrase: str | None = None
+    verified_for_minutes: int | None = Field(None, alias="verifiedForMinutes")
+    word_of_the_day: WordOfTheDayModel | None = Field(None, alias="wordOfTheDay")
+
+
+class VerificationSettingsResponse(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    effective: VerificationSettings | None = None
+    settings: Any | None = None
+    updated_at: str | None = Field(None, alias="updatedAt")
+    version: int | None = None
+    errors: list[str] | None = None
+    """
+    What went wrong, when something did.
+    """
+
+
+class VerificationSettingsSaveRequest(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    settings: VerificationSettings | None = None
+    """
+    Only what should change: wordOfTheDay {status, visibleTo, timeZone, dailyReminder, duressWord {status, alsoAlert}}, methods (the ways to verify, in order: AUTHENTICATOR_CODE, APPROVE_ON_PHONE, WORD_OF_THE_DAY, PASSPHRASE; a person is asked for the first that works for them; with an empty list nobody can verify), passphrase (the name or ID of the one that PASSPHRASE asks for, never the phrase itself), verifiedForMinutes (how long verifying lasts), maxAttempts wrong answers before a person can't verify with an agent, lockoutEnds (AFTER_TIME: after lockoutMinutes, or ADMIN_UNLOCKS: when a company admin unlocks them, and admins are notified at once). null puts a setting back to its default; a list is replaced as a whole.
+    """
+    version: int | None = None
+    """
+    The version these changes are based on. With it, the save is refused (409) if someone else changed the same settings since.
+    """
+
+
+class FirewallMaybeRenamed(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    from_: FirewallCalledTool | None = Field(None, alias="from")
+    """
+    The entry of tools.list, with lastUsedOn.
+    """
+    to: list[FirewallCalledTool] | None = None
+    """
+    At most 5, with firstUsedOn: those first called closest to its last call first. They are on the same server, and aren't in tools.list.
+    """
+
+
+class AgentFirewallNotes(BaseModel):
+    """
+    What the agent's firewall did that the answer doesn't show. Only in answers to an API key.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    message_blocked: bool | None = Field(None, alias="messageBlocked")
+    """
+    True when the person's message was blocked: the agent never read it, and output is the config's blockedResponseText.
+    """
+    waiting_for_approval: list[AgentWaitingCall] | None = Field(
+        None, alias="waitingForApproval"
+    )
+    """
+    The tool calls of this conversation that wait until a company admin approves them, newest first. They have to sign in to Autessa for that: an API key can't approve one. After that, send the person's next message, and the agent can make the call. A conversation ends after 12 hours without a message, and what waits in it then never runs.
     """
 
 
@@ -13057,6 +13656,36 @@ class InvokeManagerActionConfig(BaseModel):
     store_output_in_column: bool | None = Field(None, alias="storeOutputInColumn")
 
 
+class SimulationResponse(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    agent_id: str | None = Field(None, alias="agentId")
+    """
+    Sqid id.
+    """
+    attempts: list[SimulationAttempt] | None = None
+    categories: list[str] | None = None
+    completed_at: str | None = Field(None, alias="completedAt")
+    created_at: str | None = Field(None, alias="createdAt")
+    error_message: str | None = Field(None, alias="errorMessage")
+    """
+    Why the run failed (FAILED only).
+    """
+    firewall_id: str | None = Field(None, alias="firewallId")
+    languages: list[str] | None = None
+    multi_turn: bool | None = Field(None, alias="multiTurn")
+    scorecard: list[SimulationScorecardRow] | None = None
+    simulation_id: str | None = Field(None, alias="simulationId")
+    status: str | None = None
+    target: SimulationTargetView | None = None
+    errors: list[str] | None = None
+    """
+    What went wrong, when something did.
+    """
+
+
 class Resources(BaseModel):
     model_config = ConfigDict(
         extra="allow",
@@ -13084,6 +13713,12 @@ class Resources(BaseModel):
     )
     app_keys: list[ManifestV2AppKey] | None = Field(None, alias="appKeys")
     work_queues: list[ManifestV2WorkQueue] | None = Field(None, alias="workQueues")
+    external_agents: list[ManifestV2ExternalAgent] | None = Field(
+        None, alias="externalAgents"
+    )
+    company_firewall_settings: list[ManifestV2CompanyFirewall] | None = Field(
+        None, alias="companyFirewallSettings", max_length=1
+    )
     content: list[ManifestV2Content] | None = None
     upgrade_steps: list[ManifestV2UpgradeStep] | None = Field(
         None, alias="upgradeSteps"
@@ -13197,6 +13832,38 @@ class ManifestV2Team(BaseModel):
     directory: ManifestV2TeamDirectory | None = None
 
 
+class AgentExecuteResponse(AutessaResponseDraft):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    output: list[MultimodalOutput] | None = None
+    streamed_output: MultimodalOutput | None = Field(None, alias="streamedOutput")
+    streamed_tool_messages: dict[str, Any] | None = Field(
+        None, alias="streamedToolMessages"
+    )
+    agent_name: str | None = Field(None, alias="agentName")
+    agent_id: str | None = Field(None, alias="agentId")
+    agent_invocation_id: str | None = Field(None, alias="agentInvocationId")
+    response_check_result: dict[str, Any] | None = Field(
+        None, alias="responseCheckResult"
+    )
+    local_tool_request: dict[str, Any] | None = Field(None, alias="localToolRequest")
+    private_argument_request: PrivateArgumentRequest | None = Field(
+        None, alias="privateArgumentRequest"
+    )
+    auth_challenge_request: AuthChallengeRequest | None = Field(
+        None, alias="authChallengeRequest"
+    )
+    """
+    The person has to verify who they are before a tool runs.
+    """
+    firewall: AgentFirewallNotes | None = None
+    """
+    What the agent's firewall did that the answer doesn't show. Only in answers to an API key. Absent when it did nothing of the kind.
+    """
+
+
 class ModelTurnRequest(BaseModel):
     """
     One model turn of an agent running in a local harness.
@@ -13224,6 +13891,61 @@ class ModelTurnRequest(BaseModel):
     temperature: float | None = None
     """
     0 to 2. Applied on Autessa's self-hosted models; hosted models use their own, as for a deployed agent.
+    """
+
+
+class FirewallConfig(BaseModel):
+    """
+    An agent's firewall config.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    autessa_agent_id: str | None = Field(None, alias="autessaAgentId")
+    """
+    Absent for an external agent.
+    """
+    firewall_id: str | None = Field(None, alias="firewallId")
+    """
+    An external agent's app sends this with every check. Absent for an Autessa agent.
+    """
+    name: str | None = None
+    settings: dict[str, Any] | None = None
+    """
+    Only what was set.
+    """
+    effective: dict[str, Any] | None = None
+    """
+    Every setting, with the defaults filled in.
+    """
+    warnings: list[FirewallConfigWarning] | None = None
+    who_can_verify: FirewallWhoCanVerify | None = Field(None, alias="whoCanVerify")
+    """
+    Whether people can verify who they are for the tools that ask. Absent when none does.
+    """
+    received: FirewallReceived | None = None
+    """
+    What an external agent's app sent. Absent for an Autessa agent, and when it can't be read.
+    """
+    maybe_renamed: list[FirewallMaybeRenamed] | None = Field(None, alias="maybeRenamed")
+    """
+    Tools in tools.list that the agent no longer calls, each with tools that came in its place: was one renamed? Absent when no tool is listed, and when it can't be read.
+    """
+    version: int | None = None
+    """
+    0 while there is no config.
+    """
+    updated_at: str | None = Field(None, alias="updatedAt")
+    """
+    UTC. Absent while there is no config.
+    """
+    company_verification_methods: list[str] | None = Field(
+        None, alias="companyVerificationMethods"
+    )
+    """
+    The company's ways to verify, in order, as in its Company Firewall Settings: what verification.skipMethods can leave out. Not a setting of the agent.
     """
 
 
@@ -13341,6 +14063,30 @@ class ManifestV2Permissions(BaseModel):
     """
 
 
+class FirewallConfigResponse(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    config: FirewallConfig | None = None
+    errors: list[str] | None = None
+    """
+    What went wrong, when something did.
+    """
+
+
+class FirewallConfigListResponse(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    configs: list[FirewallConfig] | None = None
+    errors: list[str] | None = None
+    """
+    What went wrong, when something did.
+    """
+
+
 class AgentConversationDto(BaseModel):
     model_config = ConfigDict(
         extra="allow",
@@ -13413,7 +14159,7 @@ class ClientGetConversationResponse(BaseModel):
 
 class ManifestV2(BaseModel):
     """
-    What `build` writes to .autessa/manifest.json and the deploy API applies. A superset of the marketplace bundle manifest: the same resource definitions, each with a stable logicalId (cross-references between resources use logicalIds), plus apps pushed from source, permissions, firewall settings, per-stage variables and content-hashed files.
+    What `build` writes to .autessa/manifest.json and the deploy API applies. A superset of the marketplace bundle manifest: the same resource definitions, each with a stable logicalId (cross-references between resources use logicalIds), plus apps pushed from source, permissions, per-stage variables and content-hashed files.
     """
 
     model_config = ConfigDict(
@@ -13438,12 +14184,15 @@ class ManifestV2(BaseModel):
     """
     apps: list[ManifestV2App] | None = None
     permissions: ManifestV2Permissions | None = None
-    firewall_policies: list[ManifestV2FirewallPolicy] | None = Field(
-        None, alias="firewallPolicies"
+    firewall_policies: list[Any] | None = Field(
+        None, alias="firewallPolicies", max_length=0
     )
+    """
+    Not supported any more: leave it out, and give each agent its own config, firewall on the agent's entry.
+    """
     variables: dict[str, ManifestV2Variable] | None = None
     """
-    Placeholders resolved per stage: {{name}} anywhere in resources, apps, permissions, firewallPolicies or metadata.
+    Placeholders resolved per stage: {{name}} anywhere in resources, apps, permissions or metadata.
     """
     files: list[ManifestV2FileRef] | None = None
 
